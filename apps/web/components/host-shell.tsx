@@ -59,98 +59,101 @@ export function HostShell({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 p-5 md:flex-row">
-      {/* Sidebar */}
-      <aside className="flex w-full shrink-0 flex-col gap-4 md:w-72">
+    <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-5 p-5">
+      {/* Top bar */}
+      <header className="flex items-center justify-between">
         <Link href="/dashboard" className="accent-text text-2xl font-extrabold tracking-tight">
           myquiz
         </Link>
-
-        <nav className="glass flex flex-col gap-1 p-3">
-          {navItems.map((n) => (
-            <Link
-              key={n.key}
-              href={n.href}
-              className={`rounded-xl px-3 py-2 text-sm transition ${
-                active === n.key ? "bg-white/10 text-white" : "text-white/70 hover:bg-white/5"
-              }`}
-            >
-              {n.label}
-            </Link>
-          ))}
-        </nav>
-
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            createQuiz.mutate(
-              { title, default_time_limit_s: 20, default_points: 1000, show_scores: true },
-              {
-                onSuccess: (quiz) => {
-                  setTitle("");
-                  router.push(`/quizzes/${quiz.id}`);
-                },
-              },
-            );
-          }}
-          className="glass flex flex-col gap-3 p-4"
-        >
-          <h2 className="text-sm font-semibold text-white/85">Новый квиз</h2>
-          <input
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Название"
-            className="rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-indigo-400/60"
-          />
+        <div className="relative">
           <button
-            type="submit"
-            disabled={createQuiz.isPending}
-            className="accent-solid rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label="Профиль"
+            className="accent-solid flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold text-white"
           >
-            {createQuiz.isPending ? "Создаём…" : "Создать квиз"}
+            {initials(user.display_name)}
           </button>
-          {createQuiz.error instanceof ApiRequestError && (
-            <p className="text-xs text-red-400">{createQuiz.error.message}</p>
-          )}
-        </form>
-      </aside>
-
-      {/* Content */}
-      <div className="flex min-w-0 flex-1 flex-col gap-5">
-        <header className="flex items-center justify-end">
-          <div className="relative">
-            <button
-              onClick={() => setMenuOpen((v) => !v)}
-              aria-label="Профиль"
-              className="accent-solid flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold text-white"
-            >
-              {initials(user.display_name)}
-            </button>
-            {menuOpen && (
-              <div className="glass absolute right-0 top-14 z-20 flex w-56 flex-col gap-1 p-2">
-                <div className="px-2 py-1">
-                  <p className="text-sm font-medium text-white/95">{user.display_name}</p>
-                  <p className="text-xs text-white/50">{user.email}</p>
-                </div>
-                <button
-                  onClick={openProfile}
-                  className="rounded-lg px-3 py-2 text-left text-sm text-white/85 hover:bg-white/5"
-                >
-                  Редактировать профиль
-                </button>
-                <button
-                  onClick={() => logout.mutate()}
-                  className="rounded-lg px-3 py-2 text-left text-sm text-red-300 hover:bg-red-500/10"
-                >
-                  Выйти
-                </button>
+          {menuOpen && (
+            <div className="absolute right-0 top-14 z-20 flex w-56 flex-col gap-1 rounded-3xl border border-white/10 bg-[#0a0a0f]/95 p-2 shadow-2xl backdrop-blur-xl">
+              <div className="px-2 py-1">
+                <p className="text-sm font-medium text-white/95">{user.display_name}</p>
+                <p className="text-xs text-white/50">{user.email}</p>
               </div>
-            )}
-          </div>
-        </header>
+              <button
+                onClick={openProfile}
+                className="rounded-lg px-3 py-2 text-left text-sm text-white/85 hover:bg-white/5"
+              >
+                Редактировать профиль
+              </button>
+              <button
+                onClick={() => logout.mutate()}
+                className="rounded-lg px-3 py-2 text-left text-sm text-red-300 hover:bg-red-500/10"
+              >
+                Выйти
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
 
-        {children}
+      <div className="flex flex-col gap-5 md:flex-row">
+        {/* Sidebar */}
+        <aside className="flex w-full shrink-0 flex-col gap-4 md:w-72">
+          <div className="flex flex-col gap-3">
+            <h2 className="text-2xl font-bold text-white/95">Меню</h2>
+            <nav className="glass flex flex-col gap-1 p-3">
+              {navItems.map((n) => (
+                <Link
+                  key={n.key}
+                  href={n.href}
+                  className={`rounded-xl px-3 py-2 text-sm transition ${
+                    active === n.key ? "bg-white/10 text-white" : "text-white/70 hover:bg-white/5"
+                  }`}
+                >
+                  {n.label}
+                </Link>
+              ))}
+            </nav>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              createQuiz.mutate(
+                { title, default_time_limit_s: 20, default_points: 1000, show_scores: true },
+                {
+                  onSuccess: (quiz) => {
+                    setTitle("");
+                    router.push(`/quizzes/${quiz.id}`);
+                  },
+                },
+              );
+            }}
+            className="glass flex flex-col gap-3 p-4"
+          >
+            <h2 className="text-sm font-semibold text-white/85">Новый квиз</h2>
+            <input
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Название"
+              className="rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-indigo-400/60"
+            />
+            <button
+              type="submit"
+              disabled={createQuiz.isPending}
+              className="accent-solid rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+            >
+              {createQuiz.isPending ? "Создаём…" : "Создать квиз"}
+            </button>
+            {createQuiz.error instanceof ApiRequestError && (
+              <p className="text-xs text-red-400">{createQuiz.error.message}</p>
+            )}
+          </form>
+        </aside>
+
+        {/* Content */}
+        <div className="flex min-w-0 flex-1 flex-col gap-5">{children}</div>
       </div>
 
       {profileOpen && (

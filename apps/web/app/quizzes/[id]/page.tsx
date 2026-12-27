@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useMe } from "@/lib/auth";
+import { useCreateRoom } from "@/lib/rooms";
+import { Select } from "@/components/select";
 import {
   type AnswerOption,
   type Category,
@@ -20,6 +22,7 @@ import {
   useDeleteRound,
   useQuiz,
   useReorderCategories,
+  useReorderRounds,
   useUpdateCategory,
   useUpdateQuestion,
   useUpdateQuiz,
@@ -36,6 +39,7 @@ const btn =
   "rounded-xl border border-white/15 px-3 py-2 text-sm text-white/85 transition hover:bg-white/5 disabled:opacity-60";
 const btnDanger =
   "rounded-xl border border-red-400/30 px-2 py-1 text-sm text-red-300 transition hover:bg-red-500/10";
+const chip = "rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/55";
 
 const roundTypes = [
   { value: "svoya", label: "Своя игра" },
@@ -84,6 +88,35 @@ function Route() {
   return <Editor detail={quiz.data} />;
 }
 
+type QuizSettingsPatch = {
+  title?: string;
+  description?: string;
+  default_time_limit_s?: number;
+  show_scores?: boolean;
+};
+
+function TabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-xl px-4 py-2 text-sm transition ${
+        active ? "bg-white/10 text-white" : "text-white/60 hover:bg-white/5"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
 type QDraft = {
   id: string | null;
   categoryId: string;
@@ -116,108 +149,230 @@ function Editor({ detail }: { detail: QuizDetail }) {
   const updateQuiz = useUpdateQuiz(detail.id);
   const deleteQuiz = useDeleteQuiz();
   const createRound = useCreateRound(detail.id);
+  const reorderRounds = useReorderRounds(detail.id);
+  const createRoom = useCreateRoom();
 
+  const [tab, setTab] = useState<"settings" | "rounds">("rounds");
   const [title, setTitle] = useState(detail.title);
   const [description, setDescription] = useState(detail.description);
   const [timeLimit, setTimeLimit] = useState(detail.default_time_limit_s);
   const [showScores, setShowScores] = useState(detail.show_scores);
+  const [menuOpen, setMenuOpen] = useState(false);
 
-  function saveQuiz() {
+  const saving = updateQuiz.isPending;
+
+  function persist(patch: QuizSettingsPatch = {}) {
     updateQuiz.mutate({
-      title,
-      description,
-      default_time_limit_s: timeLimit,
+      title: patch.title ?? title,
+      description: patch.description ?? description,
+      default_time_limit_s: patch.default_time_limit_s ?? timeLimit,
       default_points: detail.default_points,
-      show_scores: showScores,
+      show_scores: patch.show_scores ?? showScores,
     });
   }
 
-  return (
-    <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 p-6">
-      <Link href="/dashboard" className="accent-text text-sm hover:underline">
-        ← К списку квизов
-      </Link>
+  function startPreview() {
+    createRoom.mutate(detail.id, {
+      onSuccess: (res) => router.push(`/rooms/${res.room.code}`),
+    });
+  }
 
-      <section className="glass p-6">
-        <div className="flex items-start justify-between gap-4">
-          <h1 className="accent-text text-2xl font-bold">Настройки квиза</h1>
+  function moveRound(index: number, dir: -1 | 1) {
+    const ids = detail.rounds.map((r) => r.id);
+    const t = index + dir;
+    if (t < 0 || t >= ids.length) return;
+    [ids[index], ids[t]] = [ids[t], ids[index]];
+    reorderRounds.mutate(ids);
+  }
+
+  return (
+    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 sm:p-6">
+      {/* Sticky toolbar */}
+      <div className="glass sticky top-2 z-20 flex flex-wrap items-center gap-2 px-3 py-2.5 sm:gap-3">
+        <Link
+          href="/dashboard"
+          aria-label="К списку квизов"
+          className="rounded-xl border border-white/15 px-3 py-2 text-sm text-white/85 transition hover:bg-white/5"
+        >
+          ←
+        </Link>
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={() => persist({ title })}
+          placeholder="Название квиза"
+          className="min-w-40 flex-1 rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-lg font-semibold outline-none hover:border-white/10 focus:border-indigo-400/60"
+        />
+        {saving || updateQuiz.isSuccess ? (
+          <span className="hidden items-center gap-2 text-xs text-white/50 sm:flex">
+            <span className="h-2 w-2 rounded-full bg-emerald-400" />
+            {saving ? "Сохранение…" : "Сохранено"}
+          </span>
+        ) : null}
+        <button
+          type="button"
+          onClick={startPreview}
+          disabled={createRoom.isPending || detail.question_count === 0}
+          title={detail.question_count === 0 ? "Добавьте хотя бы один вопрос" : undefined}
+          className={btn}
+        >
+          ▶ Проверить
+        </button>
+        <button
+          type="button"
+          onClick={() => persist()}
+          disabled={saving}
+          className="accent-solid rounded-xl px-4 py-2 text-sm font-semibold text-white transition disabled:opacity-60"
+        >
+          {saving ? "Сохранение…" : "Сохранить"}
+        </button>
+        <div className="relative">
           <button
             type="button"
-            onClick={() => {
-              if (confirm(`Удалить квиз «${detail.title}»?`)) {
-                deleteQuiz.mutate(detail.id, { onSuccess: () => router.push("/dashboard") });
-              }
-            }}
-            className={btnDanger}
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label="Ещё"
+            className={btn}
           >
-            Удалить квиз
+            ⋯
           </button>
+          {menuOpen && (
+            <div className="glass absolute right-0 top-12 z-30 flex w-48 flex-col gap-1 p-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirm(`Удалить квиз «${detail.title}»?`)) {
+                    deleteQuiz.mutate(detail.id, { onSuccess: () => router.push("/dashboard") });
+                  }
+                }}
+                className="rounded-lg px-3 py-2 text-left text-sm text-red-300 hover:bg-red-500/10"
+              >
+                Удалить квиз
+              </button>
+            </div>
+          )}
         </div>
-        <label className="mt-4 block text-sm text-white/70">
-          Название
-          <input value={title} onChange={(e) => setTitle(e.target.value)} className={`mt-1 ${inputClass}`} />
-        </label>
-        <label className="mt-4 block text-sm text-white/70">
-          Описание
-          <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} className={`mt-1 ${inputClass}`} />
-        </label>
-        <label className="mt-4 block text-sm text-white/70">
-          Время на вопрос по умолчанию (с)
-          <input type="number" min={5} max={600} value={timeLimit} onChange={(e) => setTimeLimit(Number(e.target.value))} className={`mt-1 block w-28 ${smallInput}`} />
-        </label>
-        <label className="mt-4 flex items-center gap-2 text-sm text-white/80">
-          <input type="checkbox" checked={showScores} onChange={(e) => setShowScores(e.target.checked)} />
-          Показывать общий рейтинг игрокам во время игры
-        </label>
-      </section>
-
-      <h2 className="text-lg font-semibold text-white/90">Раунды ({detail.rounds.length})</h2>
-
-      {detail.rounds.map((round) => (
-        <RoundCard key={round.id} quizId={detail.id} round={round} />
-      ))}
-
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={() =>
-            createRound.mutate({
-              type: "svoya",
-              title: `Раунд ${detail.rounds.length + 1}`,
-              host_comment: "",
-              negative_on_wrong: true,
-              answer_mode: "voice",
-              first_value: 100,
-              value_step: 100,
-              column_count: 5,
-              timer_enabled: false,
-              question_display: "text",
-              host_picks_responder: false,
-            })
-          }
-          disabled={createRound.isPending}
-          className="accent-solid rounded-2xl px-5 py-3 font-semibold text-white disabled:opacity-60"
-        >
-          + Добавить раунд
-        </button>
       </div>
 
-      <div className="mt-2 flex flex-col items-center gap-2">
-        <button
-          type="button"
-          onClick={saveQuiz}
-          disabled={updateQuiz.isPending}
-          className="accent-solid rounded-2xl px-8 py-3 font-semibold text-white transition disabled:opacity-60"
-        >
-          {updateQuiz.isPending ? "Сохранение…" : "Сохранить игру"}
-        </button>
-        {updateQuiz.isSuccess && <span className="text-sm text-emerald-400">Сохранено</span>}
+      {/* Tabs */}
+      <div className="flex w-fit gap-1 rounded-2xl border border-white/10 bg-black/25 p-1">
+        <TabButton active={tab === "settings"} onClick={() => setTab("settings")}>
+          Общие настройки
+        </TabButton>
+        <TabButton active={tab === "rounds"} onClick={() => setTab("rounds")}>
+          Раунды · {detail.rounds.length}
+        </TabButton>
       </div>
+
+      {tab === "settings" ? (
+        <section className="glass flex flex-col gap-4 p-5 sm:p-6">
+          <h1 className="accent-text text-2xl font-bold">Общие настройки квиза</h1>
+          <label className="block text-sm text-white/70">
+            Название
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              onBlur={() => persist({ title })}
+              className={`mt-1 ${inputClass}`}
+            />
+          </label>
+          <label className="block text-sm text-white/70">
+            Описание
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              onBlur={() => persist({ description })}
+              rows={2}
+              className={`mt-1 ${inputClass}`}
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-6">
+            <div className="flex items-center gap-3">
+              <span className="whitespace-nowrap text-sm text-white/70">
+                Время на вопрос по умолчанию (с)
+              </span>
+              <input
+                type="number"
+                min={5}
+                max={600}
+                value={timeLimit}
+                onChange={(e) => setTimeLimit(Number(e.target.value))}
+                onBlur={() => persist({ default_time_limit_s: timeLimit })}
+                className={`w-24 ${smallInput}`}
+              />
+            </div>
+            <span className="hidden h-8 w-px bg-white/10 sm:block" />
+            <label className="flex items-center gap-2 text-sm text-white/80">
+              <input
+                type="checkbox"
+                checked={showScores}
+                onChange={(e) => {
+                  setShowScores(e.target.checked);
+                  persist({ show_scores: e.target.checked });
+                }}
+              />
+              Показывать общий рейтинг игрокам во время игры
+            </label>
+          </div>
+        </section>
+      ) : (
+        <section className="flex flex-col gap-4">
+          {detail.rounds.map((round, i) => (
+            <RoundCard
+              key={round.id}
+              quizId={detail.id}
+              round={round}
+              index={i}
+              count={detail.rounds.length}
+              onMoveUp={() => moveRound(i, -1)}
+              onMoveDown={() => moveRound(i, 1)}
+            />
+          ))}
+
+          <div>
+            <button
+              type="button"
+              onClick={() =>
+                createRound.mutate({
+                  type: "svoya",
+                  title: `Раунд ${detail.rounds.length + 1}`,
+                  host_comment: "",
+                  negative_on_wrong: true,
+                  answer_mode: "voice",
+                  first_value: 100,
+                  value_step: 100,
+                  column_count: 5,
+                  timer_enabled: false,
+                  question_display: "text",
+                  host_picks_responder: false,
+                })
+              }
+              disabled={createRound.isPending}
+              className="accent-solid rounded-2xl px-5 py-3 font-semibold text-white disabled:opacity-60"
+            >
+              + Добавить раунд
+            </button>
+          </div>
+        </section>
+      )}
     </main>
   );
 }
 
-function RoundCard({ quizId, round }: { quizId: string; round: Round }) {
+function RoundCard({
+  quizId,
+  round,
+  index,
+  count,
+  onMoveUp,
+  onMoveDown,
+}: {
+  quizId: string;
+  round: Round;
+  index: number;
+  count: number;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+}) {
   const updateRound = useUpdateRound(quizId);
   const deleteRound = useDeleteRound(quizId);
   const createCategory = useCreateCategory(quizId);
@@ -226,6 +381,8 @@ function RoundCard({ quizId, round }: { quizId: string; round: Round }) {
   const [local, setLocal] = useState<RoundInput>(() => toRoundInput(round));
   const [showComment, setShowComment] = useState(round.host_comment.length > 0);
   const [collapsed, setCollapsed] = useState(false);
+
+  const questionCount = round.categories.reduce((n, c) => n + c.questions.length, 0);
 
   function toggleCollapse() {
     if (!collapsed) {
@@ -250,17 +407,17 @@ function RoundCard({ quizId, round }: { quizId: string; round: Round }) {
     }
   }
 
-  function moveCategory(index: number, dir: -1 | 1) {
+  function moveCategory(i: number, dir: -1 | 1) {
     const ids = round.categories.map((c) => c.id);
-    const t = index + dir;
+    const t = i + dir;
     if (t < 0 || t >= ids.length) return;
-    [ids[index], ids[t]] = [ids[t], ids[index]];
+    [ids[i], ids[t]] = [ids[t], ids[i]];
     reorderCategories.mutate({ roundId: round.id, ids });
   }
 
   return (
-    <div className="glass flex flex-col gap-4 p-6">
-      <div className="flex items-center gap-3">
+    <div className="glass flex flex-col gap-4 p-4 sm:p-6">
+      <div className="flex flex-wrap items-center gap-2 sm:gap-3">
         <button
           type="button"
           onClick={toggleCollapse}
@@ -269,12 +426,29 @@ function RoundCard({ quizId, round }: { quizId: string; round: Round }) {
         >
           {collapsed ? "▸" : "▾"}
         </button>
-        <span className="flex-1 truncate text-lg font-semibold text-white/90">
+        <span className="min-w-0 flex-1 truncate text-lg font-semibold text-white/90">
           {local.title || "Раунд"}
           <span className="ml-2 text-sm font-normal text-white/40">
             {roundTypes.find((t) => t.value === local.type)?.label}
           </span>
         </span>
+        <span className={`${chip} hidden md:inline-flex`}>
+          {round.categories.length} катег.
+        </span>
+        <span className={`${chip} hidden md:inline-flex`}>{questionCount} вопр.</span>
+        {local.timer_enabled && <span className={`${chip} hidden md:inline-flex`}>⏱ таймер</span>}
+        <button type="button" onClick={onMoveUp} disabled={index === 0} className={btn} aria-label="Раунд вверх">
+          ↑
+        </button>
+        <button
+          type="button"
+          onClick={onMoveDown}
+          disabled={index === count - 1}
+          className={btn}
+          aria-label="Раунд вниз"
+        >
+          ↓
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -291,17 +465,14 @@ function RoundCard({ quizId, round }: { quizId: string; round: Round }) {
           <div className="flex flex-col gap-2">
             <label className="text-sm text-white/70">
               Тип раунда
-              <select
-                value={local.type}
-                onChange={(e) => changeType(e.target.value)}
-                className={`mt-1 block ${smallInput}`}
-              >
-                {roundTypes.map((t) => (
-                  <option key={t.value} value={t.value}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
+              <div className="mt-1">
+                <Select
+                  value={local.type}
+                  onChange={changeType}
+                  options={roundTypes}
+                  triggerClassName={smallInput}
+                />
+              </div>
             </label>
             <input
               value={local.title}
@@ -313,136 +484,143 @@ function RoundCard({ quizId, round }: { quizId: string; round: Round }) {
           </div>
 
           {showComment ? (
-        <textarea
-          value={local.host_comment}
-          onChange={(e) => setLocal({ ...local, host_comment: e.target.value })}
-          onBlur={() => save({ host_comment: local.host_comment })}
-          rows={2}
-          placeholder="Комментарий для ведущего"
-          className={inputClass}
-        />
-      ) : (
-        <button type="button" onClick={() => setShowComment(true)} className={`${btn} w-fit`}>
-          Добавить комментарий для ведущего
-        </button>
-      )}
-
-      <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
-        <p className="text-sm font-semibold text-white/85">Режим игры</p>
-        <div className="mt-1 flex flex-wrap gap-4 text-sm text-white/80">
-          <label className="flex items-center gap-2">
-            <input type="radio" checked={local.negative_on_wrong} onChange={() => save({ negative_on_wrong: true })} />
-            Минус за неправильный ответ
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="radio" checked={!local.negative_on_wrong} onChange={() => save({ negative_on_wrong: false })} />
-            Без минусов за неправильный ответ
-          </label>
-        </div>
-
-        <p className="mt-3 text-sm font-semibold text-white/85">Режим ответов</p>
-        <div className="mt-1 flex flex-wrap gap-4 text-sm text-white/80">
-          <label className="flex items-center gap-2">
-            <input type="radio" checked={local.answer_mode === "voice"} onChange={() => save({ answer_mode: "voice" })} />
-            Голосом
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="radio" checked={local.answer_mode === "text"} onChange={() => save({ answer_mode: "text" })} />
-            Текстом
-          </label>
-        </div>
-
-        <p className="mt-3 text-sm font-semibold text-white/85">Колонки (баллы)</p>
-        <div className="mt-1 flex flex-wrap items-end gap-3">
-          <label className="text-sm text-white/70">
-            Первая цена
-            <input
-              type="number"
-              min={0}
-              value={local.first_value}
-              onChange={(e) => setLocal({ ...local, first_value: Number(e.target.value) })}
-              onBlur={() => save({ first_value: local.first_value })}
-              className={`mt-1 block w-24 ${smallInput}`}
+            <textarea
+              value={local.host_comment}
+              onChange={(e) => setLocal({ ...local, host_comment: e.target.value })}
+              onBlur={() => save({ host_comment: local.host_comment })}
+              rows={2}
+              placeholder="Комментарий для ведущего"
+              className={inputClass}
             />
-          </label>
-          <label className="text-sm text-white/70">
-            Шаг
-            <input
-              type="number"
-              min={0}
-              value={local.value_step}
-              onChange={(e) => setLocal({ ...local, value_step: Number(e.target.value) })}
-              onBlur={() => save({ value_step: local.value_step })}
-              className={`mt-1 block w-24 ${smallInput}`}
-            />
-          </label>
-          <label className="text-sm text-white/70">
-            Колонок
-            <input
-              type="number"
-              min={1}
-              max={20}
-              value={local.column_count}
-              onChange={(e) => setLocal({ ...local, column_count: Number(e.target.value) })}
-              onBlur={() => save({ column_count: local.column_count })}
-              className={`mt-1 block w-20 ${smallInput}`}
-            />
-          </label>
-        </div>
-        <p className="mt-2 text-xs text-white/40">
-          Значения:{" "}
-          {Array.from({ length: Math.max(0, local.column_count) }, (_, i) => local.first_value + i * local.value_step).join(", ")}
-        </p>
+          ) : (
+            <button type="button" onClick={() => setShowComment(true)} className={`${btn} w-fit`}>
+              Добавить комментарий для ведущего
+            </button>
+          )}
 
-        <label className="mt-3 flex items-center gap-2 text-sm text-white/80">
-          <input type="checkbox" checked={local.timer_enabled} onChange={(e) => save({ timer_enabled: e.target.checked })} />
-          Включить таймер
-        </label>
+          <div className="rounded-2xl border border-white/10 bg-black/20 p-4">
+            <p className="text-sm font-semibold text-white/85">Режим игры</p>
+            <div className="mt-1 flex flex-wrap gap-4 text-sm text-white/80">
+              <label className="flex items-center gap-2">
+                <input type="radio" checked={local.negative_on_wrong} onChange={() => save({ negative_on_wrong: true })} />
+                Минус за неправильный ответ
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" checked={!local.negative_on_wrong} onChange={() => save({ negative_on_wrong: false })} />
+                Без минусов за неправильный ответ
+              </label>
+            </div>
 
-        <p className="mt-3 text-sm font-semibold text-white/85">При выборе вопроса</p>
-        <div className="mt-1 flex flex-col gap-2 text-sm text-white/80">
-          <label className="flex items-center gap-2">
-            <input type="radio" checked={local.question_display === "text"} onChange={() => save({ question_display: "text" })} />
-            Сразу показывать текст вопроса
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="radio" checked={local.question_display === "category_value"} onChange={() => save({ question_display: "category_value" })} />
-            Показывать категорию и стоимость вопроса
-          </label>
-        </div>
+            <p className="mt-3 text-sm font-semibold text-white/85">Режим ответов</p>
+            <div className="mt-1 flex flex-wrap gap-4 text-sm text-white/80">
+              <label className="flex items-center gap-2">
+                <input type="radio" checked={local.answer_mode === "voice"} onChange={() => save({ answer_mode: "voice" })} />
+                Голосом
+              </label>
+              <label className="flex items-center gap-2">
+                <input type="radio" checked={local.answer_mode === "text"} onChange={() => save({ answer_mode: "text" })} />
+                Текстом
+              </label>
+            </div>
 
-        <label className="mt-3 flex items-center gap-2 text-sm text-white/80">
-          <input type="checkbox" checked={local.host_picks_responder} onChange={(e) => save({ host_picks_responder: e.target.checked })} />
-          Ведущий выбирает, кто отвечает
-        </label>
-      </div>
+            {local.type === "svoya" && (
+              <>
+                <p className="mt-3 text-sm font-semibold text-white/85">Колонки (баллы)</p>
+                <div className="mt-1 flex flex-wrap items-end gap-3">
+                  <label className="text-sm text-white/70">
+                    Первая цена
+                    <input
+                      type="number"
+                      min={0}
+                      value={local.first_value}
+                      onChange={(e) => setLocal({ ...local, first_value: Number(e.target.value) })}
+                      onBlur={() => save({ first_value: local.first_value })}
+                      className={`mt-1 block w-24 ${smallInput}`}
+                    />
+                  </label>
+                  <label className="text-sm text-white/70">
+                    Шаг
+                    <input
+                      type="number"
+                      min={0}
+                      value={local.value_step}
+                      onChange={(e) => setLocal({ ...local, value_step: Number(e.target.value) })}
+                      onBlur={() => save({ value_step: local.value_step })}
+                      className={`mt-1 block w-24 ${smallInput}`}
+                    />
+                  </label>
+                  <label className="text-sm text-white/70">
+                    Колонок
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={local.column_count}
+                      onChange={(e) => setLocal({ ...local, column_count: Number(e.target.value) })}
+                      onBlur={() => save({ column_count: local.column_count })}
+                      className={`mt-1 block w-20 ${smallInput}`}
+                    />
+                  </label>
+                </div>
+                <p className="mt-2 text-xs text-white/40">
+                  Значения:{" "}
+                  {Array.from(
+                    { length: Math.max(0, local.column_count) },
+                    (_, i) => local.first_value + i * local.value_step,
+                  ).join(", ")}
+                </p>
 
-      {local.type === "svoya" ? (
-        <div className="flex flex-col gap-4">
-          {round.categories.map((category, ci) => (
-            <CategoryCard
-              key={category.id}
-              quizId={quizId}
-              round={round}
-              category={category}
-              index={ci}
-              count={round.categories.length}
-              onMoveUp={() => moveCategory(ci, -1)}
-              onMoveDown={() => moveCategory(ci, 1)}
-            />
-          ))}
-          <button
-            type="button"
-            onClick={() => createCategory.mutate({ roundId: round.id, input: { title: "Новая категория", host_comment: "" } })}
-            disabled={createCategory.isPending}
-            className={`${btn} w-fit`}
-          >
-            + Добавить категорию
-          </button>
-        </div>
-      ) : (
-        <QuestionsList quizId={quizId} round={round} category={round.categories[0] ?? null} />
-      )}
+                <p className="mt-3 text-sm font-semibold text-white/85">При выборе вопроса</p>
+                <div className="mt-1 flex flex-col gap-2 text-sm text-white/80">
+                  <label className="flex items-center gap-2">
+                    <input type="radio" checked={local.question_display === "text"} onChange={() => save({ question_display: "text" })} />
+                    Сразу показывать текст вопроса
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input type="radio" checked={local.question_display === "category_value"} onChange={() => save({ question_display: "category_value" })} />
+                    Показывать категорию и стоимость вопроса
+                  </label>
+                </div>
+              </>
+            )}
+
+            <label className="mt-3 flex items-center gap-2 text-sm text-white/80">
+              <input type="checkbox" checked={local.timer_enabled} onChange={(e) => save({ timer_enabled: e.target.checked })} />
+              Включить таймер
+            </label>
+
+            <label className="mt-3 flex items-center gap-2 text-sm text-white/80">
+              <input type="checkbox" checked={local.host_picks_responder} onChange={(e) => save({ host_picks_responder: e.target.checked })} />
+              Ведущий выбирает, кто отвечает
+            </label>
+          </div>
+
+          {local.type === "svoya" ? (
+            <div className="flex flex-col gap-4">
+              {round.categories.map((category, ci) => (
+                <CategoryCard
+                  key={category.id}
+                  quizId={quizId}
+                  round={round}
+                  category={category}
+                  index={ci}
+                  count={round.categories.length}
+                  onMoveUp={() => moveCategory(ci, -1)}
+                  onMoveDown={() => moveCategory(ci, 1)}
+                />
+              ))}
+              <button
+                type="button"
+                onClick={() => createCategory.mutate({ roundId: round.id, input: { title: "Новая категория", host_comment: "" } })}
+                disabled={createCategory.isPending}
+                className={`${btn} w-fit`}
+              >
+                + Добавить категорию
+              </button>
+            </div>
+          ) : (
+            <QuestionsList quizId={quizId} round={round} category={round.categories[0] ?? null} />
+          )}
         </>
       )}
     </div>

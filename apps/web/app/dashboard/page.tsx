@@ -1,11 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { HostShell } from "@/components/host-shell";
-import { Stagger, StaggerItem } from "@/components/motion";
+import { Select } from "@/components/select";
 import { useCreateRoom } from "@/lib/rooms";
 import { useDeleteQuiz, useQuizzes } from "@/lib/quizzes";
+
+type SortOrder = "new" | "old";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -13,26 +16,63 @@ export default function DashboardPage() {
   const createRoom = useCreateRoom();
   const deleteQuiz = useDeleteQuiz();
 
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<SortOrder>("new");
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = (quizzes.data ?? []).filter((quiz) =>
+      q ? quiz.title.toLowerCase().includes(q) : true,
+    );
+    return [...list].sort((a, b) => {
+      const da = new Date(a.created_at).getTime();
+      const db = new Date(b.created_at).getTime();
+      return sort === "new" ? db - da : da - db;
+    });
+  }, [quizzes.data, query, sort]);
+
   return (
     <HostShell active="quizzes">
-      <section className="flex flex-col gap-3">
+      <section className="flex flex-col gap-4">
         <h1 className="text-2xl font-bold text-white/95">Мои квизы</h1>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Поиск по названию квиза…"
+            className="glass min-w-0 flex-1 px-4 py-3 text-white outline-none focus:border-indigo-400/60"
+          />
+          <Select
+            value={sort}
+            onChange={(v) => setSort(v as SortOrder)}
+            ariaLabel="Сортировка"
+            triggerClassName="glass px-4 py-3 text-white outline-none focus:border-indigo-400/60"
+            options={[
+              { value: "new", label: "Сначала новые" },
+              { value: "old", label: "Сначала старые" },
+            ]}
+          />
+        </div>
+
         {quizzes.isLoading && <p className="text-white/50">Загрузка…</p>}
-        {quizzes.data?.length === 0 && (
+        {!quizzes.isLoading && visible.length === 0 && (
           <p className="glass p-6 text-sm text-white/50">
-            Пока нет квизов. Создайте первый в блоке «Новый квиз» слева.
+            {query ? "Ничего не найдено." : "Пока нет квизов. Создайте первый в блоке «Новый квиз» слева."}
           </p>
         )}
-        <Stagger className="grid gap-3 sm:grid-cols-2">
-          {quizzes.data?.map((quiz) => (
-            <StaggerItem key={quiz.id} className="glass flex flex-col gap-3 p-5">
-              <div>
-                <h3 className="text-lg font-semibold text-white/95">{quiz.title}</h3>
-                <p className="mt-1 text-xs text-white/50">
-                  {quiz.question_count} вопр. · {quiz.default_time_limit_s} c · {quiz.default_points} баллов
+
+        <div className="flex flex-col gap-2">
+          {visible.map((quiz) => (
+            <div key={quiz.id} className="glass flex flex-wrap items-center justify-between gap-3 p-4">
+              <div className="min-w-0">
+                <p className="font-semibold text-white/95">{quiz.title}</p>
+                <p className="mt-0.5 text-xs text-white/50">
+                  {quiz.question_count} вопр. · {quiz.default_time_limit_s} c · {quiz.default_points} баллов ·
+                  создан {new Date(quiz.created_at).toLocaleDateString()}
                 </p>
               </div>
-              <div className="mt-auto flex flex-wrap gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() =>
                     createRoom.mutate(quiz.id, {
@@ -60,9 +100,9 @@ export default function DashboardPage() {
                   Удалить
                 </button>
               </div>
-            </StaggerItem>
+            </div>
           ))}
-        </Stagger>
+        </div>
       </section>
     </HostShell>
   );
