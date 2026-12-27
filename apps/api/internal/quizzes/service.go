@@ -148,9 +148,9 @@ func (s *Service) DeleteQuestion(ctx context.Context, ownerID, quizID, questionI
 	return s.store.DeleteQuestion(ctx, ownerID, quizID, questionID)
 }
 
-// MediaURLs returns media URLs referenced by a question, category, round or quiz.
-func (s *Service) MediaURLs(ctx context.Context, scope, id string) ([]string, error) {
-	return s.store.MediaURLs(ctx, scope, id)
+// MediaIDs returns media ids referenced by a question, category, round or quiz.
+func (s *Service) MediaIDs(ctx context.Context, scope, id string) ([]string, error) {
+	return s.store.MediaIDs(ctx, scope, id)
 }
 
 // ValidateQuizInput checks quiz metadata fields.
@@ -211,8 +211,8 @@ func ValidateCategoryInput(in CategoryInput) error {
 
 // ValidateQuestionInput checks a question payload.
 func ValidateQuestionInput(in QuestionInput) error {
-	hasMedia := in.QuestionMediaURL != nil && strings.TrimSpace(*in.QuestionMediaURL) != ""
-	hasAnswerMedia := in.AnswerMediaURL != nil && strings.TrimSpace(*in.AnswerMediaURL) != ""
+	hasMedia := in.QuestionMediaID != nil && strings.TrimSpace(*in.QuestionMediaID) != ""
+	hasAnswerMedia := in.AnswerMediaID != nil && strings.TrimSpace(*in.AnswerMediaID) != ""
 	switch {
 	case strings.TrimSpace(in.QuestionText) == "" && !hasMedia:
 		return invalid("question text or a media file is required")
@@ -261,8 +261,8 @@ func normalizeRoundInput(in RoundInput) RoundInput {
 func normalizeQuestionInput(in QuestionInput) QuestionInput {
 	in.QuestionText = strings.TrimSpace(in.QuestionText)
 	in.AnswerText = strings.TrimSpace(in.AnswerText)
-	in.QuestionMediaURL = trimPtr(in.QuestionMediaURL)
-	in.AnswerMediaURL = trimPtr(in.AnswerMediaURL)
+	in.QuestionMediaID = trimPtr(in.QuestionMediaID)
+	in.AnswerMediaID = trimPtr(in.AnswerMediaID)
 	return in
 }
 

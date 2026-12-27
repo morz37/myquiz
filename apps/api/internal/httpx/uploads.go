@@ -97,6 +97,34 @@ func formatMegabytes(bytes int64) string {
 	return fmt.Sprintf("%d МБ", bytes>>20)
 }
 
+// deniedSniffedTypes are active content types that must never be stored or
+// served, even when the declared content type claims an allowed image/video.
+var deniedSniffedTypes = map[string]bool{
+	"text/html":             true,
+	"application/xhtml+xml": true,
+	"image/svg+xml":         true,
+	"text/xml":              true,
+	"application/xml":       true,
+}
+
+// classifyAndValidate resolves the media type and rejects files whose real
+// content contradicts the declared type or is active content.
+func classifyAndValidate(declared, sniffed, filename string) (mediaType, bool) {
+	if deniedSniffedTypes[normalizeMime(sniffed)] {
+		return mediaType{}, false
+	}
+	mt, ok := classifyMedia(declared, sniffed, filename)
+	if !ok {
+		return mediaType{}, false
+	}
+	// If the sniffed bytes resolve to a known media type of a different kind
+	// than the declared one, the file is not what it claims to be.
+	if sniffedMT, ok := mediaTypes[normalizeMime(sniffed)]; ok && sniffedMT.kind != mt.kind {
+		return mediaType{}, false
+	}
+	return mt, true
+}
+
 // UploadHandler exposes media upload endpoints for hosts.
 type UploadHandler struct {
 	store storage.Storage
@@ -138,7 +166,7 @@ func (h *UploadHandler) Media(w http.ResponseWriter, r *http.Request) {
 	n, _ := io.ReadFull(file, head)
 	head = head[:n]
 
-	mt, ok := classifyMedia(header.Header.Get("Content-Type"), http.DetectContentType(head), header.Filename)
+	mt, ok := classifyAndValidate(header.Header.Get("Content-Type"), http.DetectContentType(head), header.Filename)
 	if !ok {
 		Error(w, http.StatusUnprocessableEntity, "unsupported_type", "неподдерживаемый формат файла: "+supportedTypesMessage)
 		return
@@ -169,19 +197,20 @@ func (h *UploadHandler) Media(w http.ResponseWriter, r *http.Request) {
 	reader := io.MultiReader(bytes.NewReader(head), file)
 	key := fmt.Sprintf("quizzes/%s/%s%s", owner.ID, randomHex(12), mt.ext)
 
-	url, err := h.store.Upload(r.Context(), key, reader, header.Size, mt.contentType)
-	if err != nil {
+	if err := h.store.Upload(r.Context(), key, reader, header.Size, mt.contentType); err != nil {
 		Error(w, http.StatusInternalServerError, "upload_failed", "could not store the file")
 		return
 	}
-	if err := h.media.Insert(r.Context(), owner.ID, key, url, mt.kind, mt.contentType, header.Size); err != nil {
+	mediaID, err := h.media.Insert(r.Context(), &owner.ID, nil, media.PurposeQuiz, key, mt.kind, mt.contentType, header.Size)
+	if err != nil {
 		_ = h.store.Delete(r.Context(), key)
 		Error(w, http.StatusInternalServerError, "upload_failed", "could not register the file")
 		return
 	}
 
 	JSON(w, http.StatusCreated, map[string]any{
-		"url":        url,
+		"id":         mediaID,
+		"url":        h.media.URL(key),
 		"kind":       mt.kind,
 		"size_bytes": header.Size,
 	})

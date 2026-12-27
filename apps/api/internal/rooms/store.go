@@ -15,17 +15,19 @@ var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
 
 const (
 	roomColumns        = "id, code, quiz_id, host_id, status, round_index, current_question_index, created_at, started_at, ended_at"
-	participantColumns = "id, room_id, nickname, score, avatar_url, joined_at, last_seen_at"
+	participantColumns = "id, room_id, nickname, score, avatar_media_id, joined_at, last_seen_at"
 )
 
 // Store persists rooms and participants using squirrel-generated SQL.
 type Store struct {
-	pool *pgxpool.Pool
+	pool      *pgxpool.Pool
+	mediaBase string
 }
 
-// NewStore builds a rooms store.
-func NewStore(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool}
+// NewStore builds a rooms store. mediaBase is the prefix avatar media URLs are
+// served from; avatar URLs are resolved from it on read.
+func NewStore(pool *pgxpool.Pool, mediaBase string) *Store {
+	return &Store{pool: pool, mediaBase: mediaBase}
 }
 
 // CreateRoom creates a room for a quiz owned by the host, retrying code collisions.
@@ -156,7 +158,12 @@ func (s *Store) CreateParticipant(ctx context.Context, roomID, nickname string) 
 	if err != nil {
 		return Participant{}, err
 	}
-	return scanParticipant(s.pool.QueryRow(ctx, query, args...))
+	participant, err := scanParticipant(s.pool.QueryRow(ctx, query, args...))
+	if err != nil {
+		return Participant{}, err
+	}
+	s.attachAvatarURLs(ctx, []*Participant{&participant})
+	return participant, nil
 }
 
 // GetParticipant loads a participant by id scoped to a room.
@@ -177,6 +184,7 @@ func (s *Store) GetParticipant(ctx context.Context, id, roomID string) (Particip
 		}
 		return Participant{}, err
 	}
+	s.attachAvatarURLs(ctx, []*Participant{&participant})
 	return participant, nil
 }
 
@@ -206,7 +214,62 @@ func (s *Store) ListParticipants(ctx context.Context, roomID string) ([]Particip
 		}
 		list = append(list, p)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.attachAvatarURLs(ctx, participantPtrs(list))
+	return list, nil
+}
+
+// attachAvatarURLs fills in AvatarURL from the referenced media object.
+func (s *Store) attachAvatarURLs(ctx context.Context, participants []*Participant) {
+	ids := map[string]bool{}
+	for _, p := range participants {
+		if p.AvatarMediaID != nil {
+			ids[*p.AvatarMediaID] = true
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	list := make([]string, 0, len(ids))
+	for id := range ids {
+		list = append(list, id)
+	}
+	query, args, err := psql.Select("id", "key").From("media_objects").Where(sq.Eq{"id": list}).ToSql()
+	if err != nil {
+		return
+	}
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	keys := map[string]string{}
+	for rows.Next() {
+		var id, key string
+		if err := rows.Scan(&id, &key); err != nil {
+			return
+		}
+		keys[id] = key
+	}
+	for _, p := range participants {
+		if p.AvatarMediaID != nil {
+			if key, ok := keys[*p.AvatarMediaID]; ok {
+				url := s.mediaBase + "/" + key
+				p.AvatarURL = &url
+			}
+		}
+	}
+}
+
+func participantPtrs(participants []Participant) []*Participant {
+	ptrs := make([]*Participant, len(participants))
+	for i := range participants {
+		ptrs[i] = &participants[i]
+	}
+	return ptrs
 }
 
 // Start marks a room as playing at the first round.
@@ -346,16 +409,16 @@ func scanRoom(row pgx.Row) (Room, error) {
 func scanParticipant(row pgx.Row) (Participant, error) {
 	var p Participant
 	err := row.Scan(
-		&p.ID, &p.RoomID, &p.Nickname, &p.Score, &p.AvatarURL, &p.JoinedAt, &p.LastSeenAt,
+		&p.ID, &p.RoomID, &p.Nickname, &p.Score, &p.AvatarMediaID, &p.JoinedAt, &p.LastSeenAt,
 	)
 	return p, err
 }
 
-// SetParticipantAvatar stores a participant's avatar URL.
-func (s *Store) SetParticipantAvatar(ctx context.Context, id, avatarURL string) error {
+// SetParticipantAvatar stores the participant's avatar media object id.
+func (s *Store) SetParticipantAvatar(ctx context.Context, id, avatarMediaID string) error {
 	query, args, err := psql.
 		Update("participants").
-		Set("avatar_url", avatarURL).
+		Set("avatar_media_id", avatarMediaID).
 		Set("last_seen_at", sq.Expr("now()")).
 		Where("id = ?", id).
 		ToSql()

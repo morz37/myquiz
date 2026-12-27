@@ -173,9 +173,10 @@ myquiz/
 - **quizzes** — квизы хоста: `owner_id`, `title`, `description`, `default_time_limit_s`, `default_points`, `show_scores` (показывать ли рейтинг игрокам).
 - **rounds** — раунды: `type` (`svoya`/`choice`/`text`), `title`, `host_comment`, `negative_on_wrong`, `answer_mode` (`voice`/`text`), `first_value`, `value_step`, `column_count`, `timer_enabled`, `question_display` (`text`/`category_value`), `host_picks_responder`, `position`.
 - **categories** — категории (строки доски) внутри раунда: `round_id`, `title`, `host_comment`, `position`.
-- **questions** — вопросы: `category_id`, `column_index` (колонка=балл для svoya), `question_text`, `answer_text`, `question_media_url`, `answer_media_url`, `options` (JSONB — варианты для choice), `position`.
+- **questions** — вопросы: `category_id`, `column_index` (колонка=балл для svoya), `question_text`, `answer_text`, `question_media_id`/`answer_media_id` (ссылки на `media_objects`), `options` (JSONB — варианты для choice), `position`.
 - **rooms** — комнаты: `code` (6 симв.), `quiz_id`, `host_id`, `status` (`lobby`/`playing`/`finished`), `round_index`, `created_at`, `started_at`, `ended_at`.
-- **participants** — игроки: `room_id`, `nickname`, `score`, `avatar_url`, `joined_at`, `last_seen_at`. Без ссылки на `users` — никакой связи между комнатами.
+- **participants** — игроки: `room_id`, `nickname`, `score`, `avatar_media_id` (ссылка на `media_objects`), `joined_at`, `last_seen_at`. Без ссылки на `users` — никакой связи между комнатами.
+- **media_objects** — медиафайлы: `owner_id` (хост для медиа вопросов), `room_id` (для аватаров), `purpose` (`quiz`/`avatar`), `key`, `kind`, `content_type`, `size_bytes`. Ссылки на файлы хранятся по `id`, а URL строится на чтении.
 
 > `answers` из ранней модели удалена (0006). Очки начисляются в `participants.score`; реакция/попытки живут в realtime-состоянии комнаты.
 
@@ -187,7 +188,7 @@ myquiz/
 
 **Служебное**
 - `GET /healthz` — проверка живости.
-- `GET /media/*` — раздача файлов (только для драйвера `fs`).
+- `GET /api/v1/media/*` — раздача медиафайлов по ключу (бэкенд приватный).
 
 **Auth (хост)**
 - `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`
@@ -208,7 +209,8 @@ myquiz/
 - `GET /api/v1/rooms/{code}` — комната + участники
 - `GET /api/v1/rooms/{code}/ws` — WebSocket ведущего
 - Управление: `POST /api/v1/rooms/{code}/{start|select|show|skip|reveal|correct|wrong|complete|stop|resume|round|end}`
-- `POST /api/v1/uploads` — загрузка изображения (multipart)
+- `POST /api/v1/uploads` — загрузка медиа (multipart, возвращает `id`/`url`)
+- `GET /api/v1/storage` — занято/лимит квоты хоста
 
 **Участник**
 - `GET /r/{code}/info` — публичная сводка комнаты (для страницы входа)
@@ -274,10 +276,12 @@ myquiz/
 
 Драйвер выбирается переменной `STORAGE_DRIVER`:
 
-- **`minio`** (по умолчанию): объектное хранилище S3-совместимое. При старте создаётся бакет с public-read policy; файлы отдаются по `MINIO_PUBLIC_URL/...`.
-- **`fs`** (dev-fallback): файлы пишутся в `MEDIA_DIR` и раздаются API по `GET /media/*`.
+- **`minio`** (по умолчанию): объектное хранилище S3-совместимое. Бакет приватный (без public-read); файлы отдаются только через API.
+- **`fs`** (dev-fallback): файлы пишутся в `MEDIA_DIR`.
 
-Загрузки: `POST /api/v1/uploads` (хост, изображение к вопросу) и `POST /r/{code}/avatar` (участник, селфи). Проверяются тип (PNG/JPEG/WebP/GIF) и размер (≤10 МБ). На клиенте изображения к вопросам кропаются (`react-easy-crop`), селфи делается через `getUserMedia`.
+В обоих случаях файлы раздаются через `GET /api/v1/media/{key}`: API находит объект в `media_objects`, стримит его из бэкенда и отдаёт с `Content-Type`, `Content-Length`, `X-Content-Type-Options: nosniff` и immutable-кэшем. Ключи непредсказуемы (128 бит), поэтому доступ работает для ведущего, игроков и общего экрана без отдельной авторизации, а публичный бакет не нужен. URL, который возвращается клиенту, строится из `MEDIA_PUBLIC_URL`, так что смена провайдера/домена хранилища не ломает сохранённые ссылки.
+
+Загрузки: `POST /api/v1/uploads` (хост, медиа к вопросу) и `POST /r/{code}/avatar` (участник, селфи). Проверяются тип (изображения PNG/JPEG/WebP/GIF/AVIF, видео MP4/WebM/MOV, аудио MP3/M4A/AAC/OGG/WAV/FLAC), размер (фото ≤2 МБ, аудио ≤10 МБ, видео ≤20 МБ) и реальное содержимое (сниффинг байтов должен совпадать с заявленным типом; активный контент — HTML/SVG/XML — отклоняется). Медиа вопросов учитывается в квоте хоста (300 МБ). Непривязанные объекты старше `MEDIA_GC_GRACE` удаляются фоновой задачей (`MEDIA_GC_INTERVAL`). На клиенте изображения кропаются (`react-easy-crop`), аудио обрезается, видео перекодируется в WebM, селфи делается через `getUserMedia`.
 
 ---
 
@@ -355,9 +359,12 @@ make dev
 | `HOST_JWT_SECRET` | секрет JWT хоста |
 | `PARTICIPANT_JWT_SECRET` | отдельный секрет JWT участника |
 | `CORS_ORIGIN` | origin фронтенда для CORS |
-| `MINIO_*` | параметры MinIO (endpoint, ключи, бакет, публичный URL, SSL) |
+| `MINIO_*` | параметры MinIO (endpoint, ключи, бакет, SSL) |
+| `MEDIA_PUBLIC_URL` | публичный базовый URL раздачи медиа (`/api/v1/media`) |
 | `STORAGE_DRIVER` | `minio` или `fs` |
 | `MEDIA_DIR` | каталог для драйвера `fs` |
+| `MEDIA_GC_INTERVAL` | период фоновой очистки непривязанных медиа (напр. `6h`) |
+| `MEDIA_GC_GRACE` | сколько хранить неиспользуемый объект до удаления (напр. `24h`) |
 
 ### Команды Makefile
 
@@ -376,7 +383,7 @@ make dev
 ## 14. Ограничения и что вне текущего объёма
 
 - Один инстанс API: состояние комнат — в памяти (не переживает рестарт полностью; комнаты перезагружаются из БД). Redis PubSub/мультиинстанс — вне объёма.
-- Аудио/видео в вопросах и ffmpeg-воркер — вне объёма (в MVP только изображения).
-- Очистка аватаров по завершении сессии не реализована (файлы сохраняются).
+- Аудио/видео сохраняются как есть; серверного транскодинга/ffmpeg-воркера нет (вся обработка — на клиенте).
+- Очистка аватаров: файлы регистрируются в `media_objects` и удаляются фоновым GC; при удалении комнаты объекты становятся осиротевшими и вычищаются той же задачей.
 - Партии/шаблоны/копирование квизов, OAuth, командная игра, расширенная статистика — вне объёма.
 - Фото игрока — только с камеры (загрузка из галереи/файлов намеренно отключена).

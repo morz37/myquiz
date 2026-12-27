@@ -18,19 +18,29 @@ const (
 	KindAudio = "audio"
 )
 
+// Object purposes.
+const (
+	PurposeQuiz   = "quiz"
+	PurposeAvatar = "avatar"
+)
+
 // Limits.
 const (
 	MaxImageBytes = int64(2) << 20
 	MaxAudioBytes = int64(10) << 20
 	MaxVideoBytes = int64(20) << 20
-	// QuotaBytes is the total storage a single host may occupy.
+	// QuotaBytes is the total quiz storage a single host may occupy.
 	QuotaBytes = int64(300) << 20
 )
 
-// Object is a stored media file owned by a host.
+// Object is a stored media file. OwnerID is set for quiz media (the host) and
+// RoomID for participant avatars; avatars have no owner and are not part of the
+// host quota.
 type Object struct {
 	ID          string    `json:"id"`
-	OwnerID     string    `json:"owner_id"`
+	OwnerID     *string   `json:"owner_id"`
+	RoomID      *string   `json:"room_id"`
+	Purpose     string    `json:"purpose"`
 	Key         string    `json:"-"`
 	URL         string    `json:"url"`
 	Kind        string    `json:"kind"`
@@ -39,36 +49,54 @@ type Object struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-// Store tracks uploaded media objects for quota accounting and cleanup.
+// Store tracks uploaded media objects for quota accounting, serving and cleanup.
 type Store struct {
-	pool *pgxpool.Pool
+	pool    *pgxpool.Pool
+	baseURL string
 }
 
-// NewStore builds a media store.
-func NewStore(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool}
+// NewStore builds a media store. baseURL is the prefix media URLs are served
+// from (e.g. http://host/api/v1/media).
+func NewStore(pool *pgxpool.Pool, baseURL string) *Store {
+	return &Store{pool: pool, baseURL: baseURL}
 }
 
-// Insert records an uploaded object.
-func (s *Store) Insert(ctx context.Context, ownerID, key, url, kind, contentType string, size int64) error {
+// URL builds the public, API-served URL for a storage key.
+func (s *Store) URL(key string) string {
+	return s.baseURL + "/" + key
+}
+
+const objectColumns = "id, owner_id, room_id, purpose, key, kind, content_type, size_bytes, created_at"
+
+// Insert records an uploaded object and returns its id.
+func (s *Store) Insert(ctx context.Context, ownerID, roomID *string, purpose, key, kind, contentType string, size int64) (string, error) {
+	id := uuid.NewString()
 	query, args, err := psql.
 		Insert("media_objects").
-		Columns("id", "owner_id", "key", "url", "kind", "content_type", "size_bytes").
-		Values(uuid.NewString(), ownerID, key, url, kind, contentType, size).
+		Columns("id", "owner_id", "room_id", "purpose", "key", "kind", "content_type", "size_bytes").
+		Values(id, ownerID, roomID, purpose, key, kind, contentType, size).
 		ToSql()
 	if err != nil {
-		return err
+		return "", err
 	}
-	_, err = s.pool.Exec(ctx, query, args...)
-	return err
+	if _, err := s.pool.Exec(ctx, query, args...); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
-// SumByOwner returns the total bytes stored by the owner.
+// GetByKey returns the object stored under key.
+func (s *Store) GetByKey(ctx context.Context, key string) (Object, error) {
+	return s.scanOne(ctx, psql.Select(objectColumns).From("media_objects").Where("key = ?", key))
+}
+
+// SumByOwner returns the total quiz bytes stored by the owner.
 func (s *Store) SumByOwner(ctx context.Context, ownerID string) (int64, error) {
 	query, args, err := psql.
 		Select("COALESCE(SUM(size_bytes), 0)").
 		From("media_objects").
 		Where("owner_id = ?", ownerID).
+		Where("purpose = ?", PurposeQuiz).
 		ToSql()
 	if err != nil {
 		return 0, err
@@ -78,17 +106,53 @@ func (s *Store) SumByOwner(ctx context.Context, ownerID string) (int64, error) {
 	return total, err
 }
 
-// ListByURLs returns the owner's objects matching any of the URLs.
-func (s *Store) ListByURLs(ctx context.Context, ownerID string, urls []string) ([]Object, error) {
-	if len(urls) == 0 {
+// ListByIDs returns objects matching any of the given ids.
+func (s *Store) ListByIDs(ctx context.Context, ids []string) ([]Object, error) {
+	if len(ids) == 0 {
 		return nil, nil
 	}
-	query, args, err := psql.
-		Select("id", "owner_id", "key", "url", "kind", "content_type", "size_bytes", "created_at").
-		From("media_objects").
-		Where("owner_id = ?", ownerID).
-		Where(sq.Eq{"url": urls}).
-		ToSql()
+	return s.scanMany(ctx, psql.Select(objectColumns).From("media_objects").Where(sq.Eq{"id": ids}))
+}
+
+// ListOrphans returns objects created before the grace window that are no
+// longer referenced by any question or participant.
+func (s *Store) ListOrphans(ctx context.Context, grace time.Duration) ([]Object, error) {
+	sel := psql.
+		Select("m.id", "m.owner_id", "m.room_id", "m.purpose", "m.key", "m.kind", "m.content_type", "m.size_bytes", "m.created_at").
+		From("media_objects AS m").
+		Where("m.created_at < ?", sq.Expr("now() - make_interval(secs => ?)", grace.Seconds())).
+		Where("NOT EXISTS (SELECT 1 FROM questions q WHERE q.question_media_id = m.id OR q.answer_media_id = m.id)").
+		Where("NOT EXISTS (SELECT 1 FROM participants p WHERE p.avatar_media_id = m.id)")
+	return s.scanMany(ctx, sel)
+}
+
+// DeleteByID removes one object record.
+func (s *Store) DeleteByID(ctx context.Context, id string) error {
+	query, args, err := psql.Delete("media_objects").Where("id = ?", id).ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, query, args...)
+	return err
+}
+
+func (s *Store) scanOne(ctx context.Context, sel sq.SelectBuilder) (Object, error) {
+	query, args, err := sel.ToSql()
+	if err != nil {
+		return Object{}, err
+	}
+	var o Object
+	if err := s.pool.QueryRow(ctx, query, args...).Scan(
+		&o.ID, &o.OwnerID, &o.RoomID, &o.Purpose, &o.Key, &o.Kind, &o.ContentType, &o.SizeBytes, &o.CreatedAt,
+	); err != nil {
+		return Object{}, err
+	}
+	o.URL = s.URL(o.Key)
+	return o, nil
+}
+
+func (s *Store) scanMany(ctx context.Context, sel sq.SelectBuilder) ([]Object, error) {
+	query, args, err := sel.ToSql()
 	if err != nil {
 		return nil, err
 	}
@@ -101,24 +165,13 @@ func (s *Store) ListByURLs(ctx context.Context, ownerID string, urls []string) (
 	objects := []Object{}
 	for rows.Next() {
 		var o Object
-		if err := rows.Scan(&o.ID, &o.OwnerID, &o.Key, &o.URL, &o.Kind, &o.ContentType, &o.SizeBytes, &o.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&o.ID, &o.OwnerID, &o.RoomID, &o.Purpose, &o.Key, &o.Kind, &o.ContentType, &o.SizeBytes, &o.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
+		o.URL = s.URL(o.Key)
 		objects = append(objects, o)
 	}
 	return objects, rows.Err()
-}
-
-// DeleteByURL removes the owner's object with the given URL.
-func (s *Store) DeleteByURL(ctx context.Context, ownerID, url string) error {
-	query, args, err := psql.
-		Delete("media_objects").
-		Where("owner_id = ?", ownerID).
-		Where("url = ?", url).
-		ToSql()
-	if err != nil {
-		return err
-	}
-	_, err = s.pool.Exec(ctx, query, args...)
-	return err
 }

@@ -349,6 +349,9 @@ function Route() {
                         <button onClick={() => controls.replay.mutate()} className="rounded-2xl border border-indigo-400/40 bg-indigo-500/10 px-5 py-3 font-semibold text-indigo-100 hover:bg-indigo-500/20">
                           Повторить вопрос
                         </button>
+                        <button onClick={() => controls.reveal.mutate()} className="rounded-2xl bg-amber-500 px-5 py-3 font-semibold text-white hover:bg-amber-400">
+                          Показать ответ
+                        </button>
                         <button onClick={() => controls.skip.mutate()} className="rounded-2xl border border-white/15 px-5 py-3 font-semibold text-white/85 hover:bg-white/5">
                           Пропустить
                         </button>
@@ -357,15 +360,23 @@ function Route() {
 
                     {(phase === "answer_locked" || phase === "answer_revealed") && (
                       <>
-                        <button onClick={() => controls.correct.mutate()} className="rounded-2xl bg-emerald-500 px-5 py-3 font-semibold text-white hover:bg-emerald-400">
-                          Правильно
-                        </button>
-                        <button onClick={() => controls.wrong.mutate()} className="rounded-2xl bg-red-500 px-5 py-3 font-semibold text-white hover:bg-red-400">
-                          Неправильно
-                        </button>
-                        {!c.revealed && (
-                          <button onClick={() => controls.reveal.mutate()} className="rounded-2xl border border-white/15 px-5 py-3 font-semibold text-white/85 hover:bg-white/5">
-                            Показать ответ
+                        {buzzer ? (
+                          <>
+                            <button onClick={() => controls.correct.mutate()} className="rounded-2xl bg-emerald-500 px-5 py-3 font-semibold text-white hover:bg-emerald-400">
+                              Правильно
+                            </button>
+                            <button onClick={() => controls.wrong.mutate()} className="rounded-2xl bg-red-500 px-5 py-3 font-semibold text-white hover:bg-red-400">
+                              Неправильно
+                            </button>
+                            {!c?.revealed && (
+                              <button onClick={() => controls.reveal.mutate()} className="rounded-2xl border border-white/15 px-5 py-3 font-semibold text-white/85 hover:bg-white/5">
+                                Показать ответ
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <button onClick={() => controls.close.mutate()} className="rounded-2xl border border-white/15 px-5 py-3 font-semibold text-white/85 hover:bg-white/5">
+                            Закрыть вопрос
                           </button>
                         )}
                       </>
@@ -395,6 +406,9 @@ function Route() {
                         )}
                         <button onClick={() => controls.complete.mutate()} className="rounded-2xl bg-emerald-500 px-5 py-3 font-semibold text-white hover:bg-emerald-400">
                           Завершить
+                        </button>
+                        <button onClick={() => controls.reveal.mutate()} className="rounded-2xl bg-amber-500 px-5 py-3 font-semibold text-white hover:bg-amber-400">
+                          Показать ответ
                         </button>
                         <span className="self-center text-sm text-white/50">вопрос {state.question_index + 1} из {state.question_total}</span>
                       </>

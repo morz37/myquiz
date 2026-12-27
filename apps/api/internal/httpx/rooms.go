@@ -12,6 +12,7 @@ import (
 
 	"myquiz/internal/auth"
 	"myquiz/internal/game"
+	"myquiz/internal/media"
 	"myquiz/internal/rooms"
 	"myquiz/internal/storage"
 )
@@ -21,6 +22,7 @@ type RoomHandler struct {
 	svc     *rooms.Service
 	hub     *game.Hub
 	storage storage.Storage
+	media   *media.Store
 	secure  bool
 }
 
@@ -35,8 +37,8 @@ var allowedAvatarTypes = map[string]string{
 }
 
 // NewRoomHandler builds a rooms handler.
-func NewRoomHandler(svc *rooms.Service, hub *game.Hub, st storage.Storage, secure bool) *RoomHandler {
-	return &RoomHandler{svc: svc, hub: hub, storage: st, secure: secure}
+func NewRoomHandler(svc *rooms.Service, hub *game.Hub, st storage.Storage, mediaStore *media.Store, secure bool) *RoomHandler {
+	return &RoomHandler{svc: svc, hub: hub, storage: st, media: mediaStore, secure: secure}
 }
 
 // Avatar handles POST /r/{code}/avatar — stores the participant's photo.
@@ -46,7 +48,7 @@ func (h *RoomHandler) Avatar(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusUnauthorized, "not_in_game", "you are not in this game")
 		return
 	}
-	if h.storage == nil {
+	if h.storage == nil || h.media == nil {
 		Error(w, http.StatusServiceUnavailable, "storage_unavailable", "media storage is not available")
 		return
 	}
@@ -75,16 +77,21 @@ func (h *RoomHandler) Avatar(w http.ResponseWriter, r *http.Request) {
 
 	reader := io.MultiReader(bytes.NewReader(head), file)
 	key := fmt.Sprintf("avatars/%s/%s%s", participant.RoomID, randomHex(8), ext)
-	url, err := h.storage.Upload(r.Context(), key, reader, header.Size, contentType)
-	if err != nil {
+	if err := h.storage.Upload(r.Context(), key, reader, header.Size, contentType); err != nil {
 		Error(w, http.StatusInternalServerError, "upload_failed", "could not store the file")
 		return
 	}
-	if err := h.svc.SetAvatar(r.Context(), participant.ID, url); err != nil {
+	mediaID, err := h.media.Insert(r.Context(), nil, &participant.RoomID, media.PurposeAvatar, key, media.KindImage, contentType, header.Size)
+	if err != nil {
+		_ = h.storage.Delete(r.Context(), key)
+		Error(w, http.StatusInternalServerError, "upload_failed", "could not register the file")
+		return
+	}
+	if err := h.svc.SetAvatar(r.Context(), participant.ID, mediaID); err != nil {
 		Error(w, http.StatusInternalServerError, "internal_error", "could not save avatar")
 		return
 	}
-	JSON(w, http.StatusCreated, map[string]string{"url": url})
+	JSON(w, http.StatusCreated, map[string]string{"id": mediaID, "url": h.media.URL(key)})
 }
 
 type createRoomRequest struct {

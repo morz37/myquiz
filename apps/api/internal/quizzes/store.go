@@ -20,7 +20,7 @@ const (
 	quizColumns     = "id, owner_id, title, description, default_time_limit_s, answer_time_limit_s, default_points, show_scores, created_at, updated_at"
 	roundColumns    = "id, quiz_id, type, title, host_comment, negative_on_wrong, answer_mode, first_value, value_step, column_count, timer_enabled, question_display, host_picks_responder, position, created_at, updated_at"
 	categoryColumns = "id, round_id, title, host_comment, position, created_at, updated_at"
-	questionColumns = "id, category_id, column_index, question_text, answer_text, question_media_url, answer_media_url, options, position, created_at, updated_at"
+	questionColumns = "id, category_id, column_index, question_text, answer_text, question_media_id, answer_media_id, options, position, created_at, updated_at"
 )
 
 func columnValues(first, step, count int32) []int32 {
@@ -36,12 +36,14 @@ func columnValues(first, step, count int32) []int32 {
 
 // Store persists quizzes, rounds, categories and questions.
 type Store struct {
-	pool *pgxpool.Pool
+	pool      *pgxpool.Pool
+	mediaBase string
 }
 
-// NewStore builds a quiz store.
-func NewStore(pool *pgxpool.Pool) *Store {
-	return &Store{pool: pool}
+// NewStore builds a quiz store. mediaBase is the prefix media URLs are served
+// from; question media URLs are resolved from it on read.
+func NewStore(pool *pgxpool.Pool, mediaBase string) *Store {
+	return &Store{pool: pool, mediaBase: mediaBase}
 }
 
 // --- Quiz ---
@@ -338,14 +340,19 @@ func (s *Store) CreateQuestion(ctx context.Context, ownerID, quizID, categoryID 
 	}
 	query, args, err := psql.
 		Insert("questions").
-		Columns("id", "category_id", "column_index", "question_text", "answer_text", "question_media_url", "answer_media_url", "options", "position").
-		Values(uuid.NewString(), categoryID, in.ColumnIndex, in.QuestionText, in.AnswerText, in.QuestionMediaURL, in.AnswerMediaURL, sq.Expr("?::jsonb", optionsJSON(in.Options)), position).
+		Columns("id", "category_id", "column_index", "question_text", "answer_text", "question_media_id", "answer_media_id", "options", "position").
+		Values(uuid.NewString(), categoryID, in.ColumnIndex, in.QuestionText, in.AnswerText, in.QuestionMediaID, in.AnswerMediaID, sq.Expr("?::jsonb", optionsJSON(in.Options)), position).
 		Suffix("RETURNING " + questionColumns).
 		ToSql()
 	if err != nil {
 		return Question{}, err
 	}
-	return scanQuestion(s.pool.QueryRow(ctx, query, args...))
+	question, err := scanQuestion(s.pool.QueryRow(ctx, query, args...))
+	if err != nil {
+		return Question{}, err
+	}
+	s.attachMediaURLs(ctx, []*Question{&question})
+	return question, nil
 }
 
 // UpdateQuestion updates a question.
@@ -358,8 +365,8 @@ func (s *Store) UpdateQuestion(ctx context.Context, ownerID, quizID, questionID 
 		Set("column_index", in.ColumnIndex).
 		Set("question_text", in.QuestionText).
 		Set("answer_text", in.AnswerText).
-		Set("question_media_url", in.QuestionMediaURL).
-		Set("answer_media_url", in.AnswerMediaURL).
+		Set("question_media_id", in.QuestionMediaID).
+		Set("answer_media_id", in.AnswerMediaID).
 		Set("options", sq.Expr("?::jsonb", optionsJSON(in.Options))).
 		Set("updated_at", sq.Expr("now()")).
 		Where("id = ?", questionID).
@@ -368,7 +375,12 @@ func (s *Store) UpdateQuestion(ctx context.Context, ownerID, quizID, questionID 
 	if err != nil {
 		return Question{}, err
 	}
-	return scanQuestion(s.pool.QueryRow(ctx, query, args...))
+	question, err := scanQuestion(s.pool.QueryRow(ctx, query, args...))
+	if err != nil {
+		return Question{}, err
+	}
+	s.attachMediaURLs(ctx, []*Question{&question})
+	return question, nil
 }
 
 // DeleteQuestion removes a question.
@@ -379,10 +391,10 @@ func (s *Store) DeleteQuestion(ctx context.Context, ownerID, quizID, questionID 
 	return s.deleteWhere(ctx, "questions", "id", questionID)
 }
 
-// MediaURLs returns the non-empty question and answer media URLs referenced by
+// MediaIDs returns the non-empty question and answer media ids referenced by
 // the given scope (question, category, round or quiz).
-func (s *Store) MediaURLs(ctx context.Context, scope, id string) ([]string, error) {
-	sel := psql.Select("qu.question_media_url", "qu.answer_media_url").From("questions AS qu")
+func (s *Store) MediaIDs(ctx context.Context, scope, id string) ([]string, error) {
+	sel := psql.Select("qu.question_media_id", "qu.answer_media_id").From("questions AS qu")
 	switch scope {
 	case MediaScopeQuestion:
 		sel = sel.Where("qu.id = ?", id)
@@ -415,20 +427,20 @@ func (s *Store) MediaURLs(ctx context.Context, scope, id string) ([]string, erro
 	defer rows.Close()
 
 	seen := map[string]bool{}
-	urls := []string{}
+	ids := []string{}
 	for rows.Next() {
-		var questionURL, answerURL *string
-		if err := rows.Scan(&questionURL, &answerURL); err != nil {
+		var questionID, answerID *string
+		if err := rows.Scan(&questionID, &answerID); err != nil {
 			return nil, err
 		}
-		for _, u := range []*string{questionURL, answerURL} {
-			if u != nil && *u != "" && !seen[*u] {
-				seen[*u] = true
-				urls = append(urls, *u)
+		for _, v := range []*string{questionID, answerID} {
+			if v != nil && *v != "" && !seen[*v] {
+				seen[*v] = true
+				ids = append(ids, *v)
 			}
 		}
 	}
-	return urls, rows.Err()
+	return ids, rows.Err()
 }
 
 // --- helpers ---
@@ -521,7 +533,7 @@ func (s *Store) loadCategories(ctx context.Context, q db.DBTX, quizID string) ([
 
 func (s *Store) loadQuestions(ctx context.Context, q db.DBTX, quizID string) ([]Question, error) {
 	query, args, err := psql.
-		Select("qu.id", "qu.category_id", "qu.column_index", "qu.question_text", "qu.answer_text", "qu.question_media_url", "qu.answer_media_url", "qu.options", "qu.position", "qu.created_at", "qu.updated_at").
+		Select("qu.id", "qu.category_id", "qu.column_index", "qu.question_text", "qu.answer_text", "qu.question_media_id", "qu.answer_media_id", "qu.options", "qu.position", "qu.created_at", "qu.updated_at").
 		From("questions AS qu").
 		InnerJoin("categories AS c ON c.id = qu.category_id").
 		InnerJoin("rounds AS r ON r.id = c.round_id").
@@ -545,7 +557,72 @@ func (s *Store) loadQuestions(ctx context.Context, q db.DBTX, quizID string) ([]
 		}
 		questions = append(questions, qu)
 	}
-	return questions, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.attachMediaURLs(ctx, questionPtrs(questions))
+	return questions, nil
+}
+
+// attachMediaURLs fills in QuestionMediaURL/AnswerMediaURL from the referenced
+// media objects. Failures are non-fatal: the URLs stay nil.
+func (s *Store) attachMediaURLs(ctx context.Context, questions []*Question) {
+	ids := map[string]bool{}
+	for _, qu := range questions {
+		if qu.QuestionMediaID != nil {
+			ids[*qu.QuestionMediaID] = true
+		}
+		if qu.AnswerMediaID != nil {
+			ids[*qu.AnswerMediaID] = true
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	list := make([]string, 0, len(ids))
+	for id := range ids {
+		list = append(list, id)
+	}
+	query, args, err := psql.Select("id", "key").From("media_objects").Where(sq.Eq{"id": list}).ToSql()
+	if err != nil {
+		return
+	}
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	keys := map[string]string{}
+	for rows.Next() {
+		var id, key string
+		if err := rows.Scan(&id, &key); err != nil {
+			return
+		}
+		keys[id] = key
+	}
+	for _, qu := range questions {
+		if qu.QuestionMediaID != nil {
+			if key, ok := keys[*qu.QuestionMediaID]; ok {
+				url := s.mediaBase + "/" + key
+				qu.QuestionMediaURL = &url
+			}
+		}
+		if qu.AnswerMediaID != nil {
+			if key, ok := keys[*qu.AnswerMediaID]; ok {
+				url := s.mediaBase + "/" + key
+				qu.AnswerMediaURL = &url
+			}
+		}
+	}
+}
+
+func questionPtrs(questions []Question) []*Question {
+	ptrs := make([]*Question, len(questions))
+	for i := range questions {
+		ptrs[i] = &questions[i]
+	}
+	return ptrs
 }
 
 func (s *Store) getQuiz(ctx context.Context, q db.DBTX, ownerID, quizID string) (Quiz, error) {
@@ -693,7 +770,7 @@ func scanQuestion(row pgx.Row) (Question, error) {
 	var optionsRaw []byte
 	err := row.Scan(
 		&q.ID, &q.CategoryID, &q.ColumnIndex, &q.QuestionText, &q.AnswerText,
-		&q.QuestionMediaURL, &q.AnswerMediaURL, &optionsRaw, &q.Position, &q.CreatedAt, &q.UpdatedAt,
+		&q.QuestionMediaID, &q.AnswerMediaID, &optionsRaw, &q.Position, &q.CreatedAt, &q.UpdatedAt,
 	)
 	if err != nil {
 		return q, err

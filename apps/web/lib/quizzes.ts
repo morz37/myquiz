@@ -25,6 +25,8 @@ export type Question = {
   column_index: number;
   question_text: string;
   answer_text: string;
+  question_media_id: string | null;
+  answer_media_id: string | null;
   question_media_url: string | null;
   answer_media_url: string | null;
   options: AnswerOption[];
@@ -90,8 +92,8 @@ export type QuestionInput = {
   column_index: number;
   question_text: string;
   answer_text: string;
-  question_media_url?: string | null;
-  answer_media_url?: string | null;
+  question_media_id?: string | null;
+  answer_media_id?: string | null;
   options?: AnswerOption[];
 };
 

@@ -69,9 +69,9 @@ func (s *Service) Room(ctx context.Context, code string) (Room, error) {
 	return s.store.GetRoomByCode(ctx, code)
 }
 
-// SetAvatar stores a participant's avatar URL.
-func (s *Service) SetAvatar(ctx context.Context, participantID, avatarURL string) error {
-	return s.store.SetParticipantAvatar(ctx, participantID, avatarURL)
+// SetAvatar stores a participant's avatar media object id.
+func (s *Service) SetAvatar(ctx context.Context, participantID, avatarMediaID string) error {
+	return s.store.SetParticipantAvatar(ctx, participantID, avatarMediaID)
 }
 
 // HostRoom returns a room and its participants for the owning host.

@@ -108,7 +108,7 @@ function Route() {
             const round = state.board[state.round_index];
             if (!round) return null;
             return (
-              <div className="w-full rounded-3xl p-6" style={{ backgroundColor: "lab(80% 4.81 31.88)" }}>
+              <div className="board w-full rounded-3xl p-6">
                 <div
                   className="grid w-full gap-3"
                   style={{ gridTemplateColumns: `minmax(140px,180px) repeat(${round.values.length}, minmax(72px,1fr))` }}

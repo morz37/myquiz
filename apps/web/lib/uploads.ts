@@ -93,7 +93,7 @@ export function formatBytes(bytes: number): string {
   return `${Math.round(bytes)} Б`;
 }
 
-export type UploadedMedia = { url: string; kind: MediaKind; size_bytes: number };
+export type UploadedMedia = { id: string; url: string; kind: MediaKind; size_bytes: number };
 
 export async function uploadMedia(blob: Blob, name: string): Promise<UploadedMedia> {
   const form = new FormData();
@@ -107,12 +107,17 @@ export async function uploadMedia(blob: Blob, name: string): Promise<UploadedMed
 
   const text = await res.text();
   const data = text
-    ? (JSON.parse(text) as { url?: string; kind?: MediaKind; size_bytes?: number; message?: string })
+    ? (JSON.parse(text) as { id?: string; url?: string; kind?: MediaKind; size_bytes?: number; message?: string })
     : {};
   if (!res.ok) {
     throw new Error(data.message ?? "Не удалось загрузить файл");
   }
-  return { url: data.url as string, kind: (data.kind as MediaKind) ?? "image", size_bytes: data.size_bytes ?? blob.size };
+  return {
+    id: data.id as string,
+    url: data.url as string,
+    kind: (data.kind as MediaKind) ?? "image",
+    size_bytes: data.size_bytes ?? blob.size,
+  };
 }
 
 export const storageUsageKey = ["storage-usage"] as const;

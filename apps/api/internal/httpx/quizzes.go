@@ -56,12 +56,12 @@ type categoryRequest struct {
 }
 
 type questionRequest struct {
-	ColumnIndex      int32           `json:"column_index"`
-	QuestionText     string          `json:"question_text"`
-	AnswerText       string          `json:"answer_text"`
-	QuestionMediaURL *string         `json:"question_media_url"`
-	AnswerMediaURL   *string         `json:"answer_media_url"`
-	Options          []optionRequest `json:"options"`
+	ColumnIndex     int32           `json:"column_index"`
+	QuestionText    string          `json:"question_text"`
+	AnswerText      string          `json:"answer_text"`
+	QuestionMediaID *string         `json:"question_media_id"`
+	AnswerMediaID   *string         `json:"answer_media_id"`
+	Options         []optionRequest `json:"options"`
 }
 
 type optionRequest struct {
@@ -110,12 +110,12 @@ func (q questionRequest) toInput() quizzes.QuestionInput {
 		options = append(options, quizzes.OptionInput{Text: o.Text, IsCorrect: o.IsCorrect})
 	}
 	return quizzes.QuestionInput{
-		ColumnIndex:      q.ColumnIndex,
-		QuestionText:     q.QuestionText,
-		AnswerText:       q.AnswerText,
-		QuestionMediaURL: q.QuestionMediaURL,
-		AnswerMediaURL:   q.AnswerMediaURL,
-		Options:          options,
+		ColumnIndex:     q.ColumnIndex,
+		QuestionText:    q.QuestionText,
+		AnswerText:      q.AnswerText,
+		QuestionMediaID: q.QuestionMediaID,
+		AnswerMediaID:   q.AnswerMediaID,
+		Options:         options,
 	}
 }
 
@@ -191,12 +191,12 @@ func (h *QuizHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	urls := h.mediaURLs(r.Context(), quizzes.MediaScopeQuiz, quizID)
+	ids := h.mediaIDs(r.Context(), quizzes.MediaScopeQuiz, quizID)
 	if err := h.svc.Delete(r.Context(), owner.ID, quizID); err != nil {
 		writeQuizError(w, err)
 		return
 	}
-	h.cleanupMedia(r.Context(), owner.ID, urls, nil)
+	h.cleanupMedia(r.Context(), ids, nil)
 	JSON(w, http.StatusNoContent, nil)
 }
 
@@ -243,12 +243,12 @@ func (h *QuizHandler) DeleteRound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	roundID := chi.URLParam(r, "roundID")
-	urls := h.mediaURLs(r.Context(), quizzes.MediaScopeRound, roundID)
+	ids := h.mediaIDs(r.Context(), quizzes.MediaScopeRound, roundID)
 	if err := h.svc.DeleteRound(r.Context(), owner.ID, quizID, roundID); err != nil {
 		writeQuizError(w, err)
 		return
 	}
-	h.cleanupMedia(r.Context(), owner.ID, urls, nil)
+	h.cleanupMedia(r.Context(), ids, nil)
 	JSON(w, http.StatusNoContent, nil)
 }
 
@@ -312,12 +312,12 @@ func (h *QuizHandler) DeleteCategory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	categoryID := chi.URLParam(r, "categoryID")
-	urls := h.mediaURLs(r.Context(), quizzes.MediaScopeCategory, categoryID)
+	ids := h.mediaIDs(r.Context(), quizzes.MediaScopeCategory, categoryID)
 	if err := h.svc.DeleteCategory(r.Context(), owner.ID, quizID, categoryID); err != nil {
 		writeQuizError(w, err)
 		return
 	}
-	h.cleanupMedia(r.Context(), owner.ID, urls, nil)
+	h.cleanupMedia(r.Context(), ids, nil)
 	JSON(w, http.StatusNoContent, nil)
 }
 
@@ -367,20 +367,20 @@ func (h *QuizHandler) UpdateQuestion(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	oldURLs := h.mediaURLs(r.Context(), quizzes.MediaScopeQuestion, questionID)
+	oldIDs := h.mediaIDs(r.Context(), quizzes.MediaScopeQuestion, questionID)
 	question, err := h.svc.UpdateQuestion(r.Context(), owner.ID, quizID, questionID, req.toInput())
 	if err != nil {
 		writeQuizError(w, err)
 		return
 	}
 	keep := []string{}
-	if question.QuestionMediaURL != nil {
-		keep = append(keep, *question.QuestionMediaURL)
+	if question.QuestionMediaID != nil {
+		keep = append(keep, *question.QuestionMediaID)
 	}
-	if question.AnswerMediaURL != nil {
-		keep = append(keep, *question.AnswerMediaURL)
+	if question.AnswerMediaID != nil {
+		keep = append(keep, *question.AnswerMediaID)
 	}
-	h.cleanupMedia(r.Context(), owner.ID, oldURLs, keep)
+	h.cleanupMedia(r.Context(), oldIDs, keep)
 	JSON(w, http.StatusOK, question)
 }
 
@@ -391,58 +391,58 @@ func (h *QuizHandler) DeleteQuestion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	questionID := chi.URLParam(r, "questionID")
-	urls := h.mediaURLs(r.Context(), quizzes.MediaScopeQuestion, questionID)
+	ids := h.mediaIDs(r.Context(), quizzes.MediaScopeQuestion, questionID)
 	if err := h.svc.DeleteQuestion(r.Context(), owner.ID, quizID, questionID); err != nil {
 		writeQuizError(w, err)
 		return
 	}
-	h.cleanupMedia(r.Context(), owner.ID, urls, nil)
+	h.cleanupMedia(r.Context(), ids, nil)
 	JSON(w, http.StatusNoContent, nil)
 }
 
-// mediaURLs collects media URLs for a resource; failures are non-fatal and only
+// mediaIDs collects media ids for a resource; failures are non-fatal and only
 // logged, since they must not block the main operation.
-func (h *QuizHandler) mediaURLs(ctx context.Context, scope, id string) []string {
+func (h *QuizHandler) mediaIDs(ctx context.Context, scope, id string) []string {
 	if h.media == nil {
 		return nil
 	}
-	urls, err := h.svc.MediaURLs(ctx, scope, id)
+	ids, err := h.svc.MediaIDs(ctx, scope, id)
 	if err != nil {
-		slog.Default().Warn("could not load media urls", "scope", scope, "id", id, "err", err)
+		slog.Default().Warn("could not load media ids", "scope", scope, "id", id, "err", err)
 		return nil
 	}
-	return urls
+	return ids
 }
 
-// cleanupMedia removes the owner's media objects among urls that are not in keep.
-func (h *QuizHandler) cleanupMedia(ctx context.Context, ownerID string, urls, keep []string) {
-	if h.media == nil || h.store == nil || len(urls) == 0 {
+// cleanupMedia removes the media objects among ids that are not in keep.
+func (h *QuizHandler) cleanupMedia(ctx context.Context, ids, keep []string) {
+	if h.media == nil || h.store == nil || len(ids) == 0 {
 		return
 	}
 	kept := make(map[string]bool, len(keep))
-	for _, u := range keep {
-		kept[u] = true
+	for _, id := range keep {
+		kept[id] = true
 	}
-	removed := make([]string, 0, len(urls))
-	for _, u := range urls {
-		if !kept[u] {
-			removed = append(removed, u)
+	removed := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if !kept[id] {
+			removed = append(removed, id)
 		}
 	}
 	if len(removed) == 0 {
 		return
 	}
-	objects, err := h.media.ListByURLs(ctx, ownerID, removed)
+	objects, err := h.media.ListByIDs(ctx, removed)
 	if err != nil {
-		slog.Default().Warn("could not load media objects for cleanup", "owner", ownerID, "err", err)
+		slog.Default().Warn("could not load media objects for cleanup", "err", err)
 		return
 	}
 	for _, o := range objects {
 		if err := h.store.Delete(ctx, o.Key); err != nil {
 			slog.Default().Warn("could not delete media object", "key", o.Key, "err", err)
 		}
-		if err := h.media.DeleteByURL(ctx, ownerID, o.URL); err != nil {
-			slog.Default().Warn("could not delete media record", "url", o.URL, "err", err)
+		if err := h.media.DeleteByID(ctx, o.ID); err != nil {
+			slog.Default().Warn("could not delete media record", "id", o.ID, "err", err)
 		}
 	}
 }

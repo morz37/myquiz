@@ -28,6 +28,9 @@ services:
     ports:
       - "9000:9000"
       - "9001:9001"
+    # Media persists on this named volume across restarts. In production back it
+    # with a durable volume (or an external S3: point MINIO_* at it) so uploads
+    # survive host loss, and keep it separate from the API process.
     volumes:
       - miniodata:/data
 

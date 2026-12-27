@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 // Config holds all runtime configuration loaded from the environment.
@@ -19,11 +20,20 @@ type Config struct {
 	MinioAccessKey string
 	MinioSecretKey string
 	MinioBucket    string
-	MinioPublicURL string
 	MinioUseSSL    bool
+
+	// MediaPublicURL is the base URL media files are served from. Files are
+	// always proxied through the API (GET /api/v1/media/*), so the bucket stays
+	// private and the stored references never depend on the storage backend.
+	MediaPublicURL string
 
 	StorageDriver string
 	MediaDir      string
+
+	// MediaGCInterval controls how often orphaned media objects are swept.
+	MediaGCInterval time.Duration
+	// MediaGCGrace is how long an unreferenced object is kept before removal.
+	MediaGCGrace time.Duration
 }
 
 // Load reads configuration from the environment and validates required fields.
@@ -40,11 +50,15 @@ func Load() (Config, error) {
 		MinioAccessKey: getenvDefault("MINIO_ACCESS_KEY", "myquiz"),
 		MinioSecretKey: getenvDefault("MINIO_SECRET_KEY", "myquiz-secret"),
 		MinioBucket:    getenvDefault("MINIO_BUCKET", "myquiz-media"),
-		MinioPublicURL: strings.TrimRight(getenvDefault("MINIO_PUBLIC_URL", "http://localhost:9000/myquiz-media"), "/"),
 		MinioUseSSL:    getenvDefault("MINIO_USE_SSL", "false") == "true",
+
+		MediaPublicURL: strings.TrimRight(getenvDefault("MEDIA_PUBLIC_URL", "http://localhost:8080/api/v1/media"), "/"),
 
 		StorageDriver: getenvDefault("STORAGE_DRIVER", "minio"),
 		MediaDir:      getenvDefault("MEDIA_DIR", "tmp/media"),
+
+		MediaGCInterval: getenvDuration("MEDIA_GC_INTERVAL", 6*time.Hour),
+		MediaGCGrace:    getenvDuration("MEDIA_GC_GRACE", 24*time.Hour),
 	}
 
 	var missing []string
@@ -69,4 +83,16 @@ func getenvDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func getenvDuration(key string, fallback time.Duration) time.Duration {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return fallback
+	}
+	return d
 }

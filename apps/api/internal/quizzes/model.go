@@ -79,12 +79,15 @@ type Category struct {
 }
 
 // Question is a single cell: a question, its answer and the column it belongs to.
+// Media is referenced by the media object id; the URLs are resolved on read.
 type Question struct {
 	ID               string    `json:"id"`
 	CategoryID       string    `json:"category_id"`
 	ColumnIndex      int32     `json:"column_index"`
 	QuestionText     string    `json:"question_text"`
 	AnswerText       string    `json:"answer_text"`
+	QuestionMediaID  *string   `json:"question_media_id"`
+	AnswerMediaID    *string   `json:"answer_media_id"`
 	QuestionMediaURL *string   `json:"question_media_url"`
 	AnswerMediaURL   *string   `json:"answer_media_url"`
 	Options          []Option  `json:"options"`
@@ -138,12 +141,12 @@ type CategoryInput struct {
 
 // QuestionInput is the payload for creating or updating a question.
 type QuestionInput struct {
-	ColumnIndex      int32
-	QuestionText     string
-	AnswerText       string
-	QuestionMediaURL *string
-	AnswerMediaURL   *string
-	Options          []OptionInput
+	ColumnIndex     int32
+	QuestionText    string
+	AnswerText      string
+	QuestionMediaID *string
+	AnswerMediaID   *string
+	Options         []OptionInput
 }
 
 // OptionInput is a single option in a question payload.

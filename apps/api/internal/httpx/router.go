@@ -2,7 +2,6 @@ package httpx
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -49,25 +48,23 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 	})
 
 	usersStore := users.NewStore(pool)
-	quizStore := quizzes.NewStore(pool)
-	roomsStore := rooms.NewStore(pool)
-	mediaStore := media.NewStore(pool)
+	quizStore := quizzes.NewStore(pool, cfg.MediaPublicURL)
+	roomsStore := rooms.NewStore(pool, cfg.MediaPublicURL)
+	mediaStore := media.NewStore(pool, cfg.MediaPublicURL)
 	hub := game.NewHub(roomsStore, quizStore, log, cfg.AppEnv != "production")
 
 	var mediaStorage storage.Storage
-	var mediaDir string
 	switch cfg.StorageDriver {
 	case "fs":
-		st, err := storage.NewFS(cfg.MediaDir, fmt.Sprintf("http://localhost:%s/media", cfg.Port))
+		st, err := storage.NewFS(cfg.MediaDir)
 		if err != nil {
 			log.Warn("fs media storage init failed", "err", err)
 		} else {
 			mediaStorage = st
-			mediaDir = st.Dir()
-			log.Info("media storage: filesystem", "dir", mediaDir)
+			log.Info("media storage: filesystem", "dir", st.Dir())
 		}
 	default:
-		st, err := storage.NewMinio(cfg.MinioEndpoint, cfg.MinioAccessKey, cfg.MinioSecretKey, cfg.MinioBucket, cfg.MinioPublicURL, cfg.MinioUseSSL)
+		st, err := storage.NewMinio(cfg.MinioEndpoint, cfg.MinioAccessKey, cfg.MinioSecretKey, cfg.MinioBucket, cfg.MinioUseSSL)
 		if err != nil {
 			log.Warn("minio storage init failed", "err", err)
 		} else {
@@ -77,22 +74,26 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 		}
 	}
 	uploadHandler := NewUploadHandler(mediaStorage, mediaStore)
+	mediaHandler := NewMediaHandler(mediaStorage, mediaStore)
+	if mediaStorage != nil {
+		go media.RunSweeps(context.Background(), log, mediaStore, mediaStorage, cfg.MediaGCInterval, cfg.MediaGCGrace)
+	}
 
 	usersSvc := users.NewService(usersStore, []byte(cfg.HostJWTSecret), auth.HostTokenTTL)
 	authHandler := NewAuthHandler(usersSvc, cfg.AppEnv == "production")
 	quizHandler := NewQuizHandler(quizzes.NewService(quizStore), mediaStore, mediaStorage)
 	roomsSvc := rooms.NewService(roomsStore, []byte(cfg.ParticipantJWTSecret), auth.ParticipantTokenTTL)
-	roomHandler := NewRoomHandler(roomsSvc, hub, mediaStorage, cfg.AppEnv == "production")
+	roomHandler := NewRoomHandler(roomsSvc, hub, mediaStorage, mediaStore, cfg.AppEnv == "production")
 	wsHandler := NewWSHandler(hub, roomsSvc)
-
-	if mediaDir != "" {
-		r.Handle("/media/*", http.StripPrefix("/media/", http.FileServer(http.Dir(mediaDir))))
-	}
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Post("/auth/register", authHandler.Register)
 		r.Post("/auth/login", authHandler.Login)
 		r.Post("/auth/logout", authHandler.Logout)
+
+		// Media is served publicly under unguessable keys, so it works for
+		// participants, screens and hosts alike without exposing the bucket.
+		r.Get("/media/*", mediaHandler.Serve)
 
 		r.Group(func(r chi.Router) {
 			r.Use(RequireHost(usersSvc, []byte(cfg.HostJWTSecret)))

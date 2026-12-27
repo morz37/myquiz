@@ -158,6 +158,19 @@ body {
   border-color: rgba(146, 110, 40, 0.32);
 }
 
+/* Board surface on the game screen: dark panel by default, warm board in light. */
+.board {
+  border: 1px solid var(--glass-border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.03)),
+    rgba(9, 9, 14, 0.7);
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+[data-theme="light"] .board {
+  border-color: rgba(146, 110, 40, 0.28);
+  background: lab(80% 4.81 31.88);
+}
+
 [data-theme="light"] .answer-reveal {
   background-color: rgba(16, 185, 129, 0.18);
   border-color: rgba(5, 150, 105, 0.5);

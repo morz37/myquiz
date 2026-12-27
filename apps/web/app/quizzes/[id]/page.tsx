@@ -141,7 +141,9 @@ type QDraft = {
 };
 
 type MediaSlot = {
-  /** URL of the media already stored on the server. */
+  /** Id of the media already stored on the server. */
+  id: string | null;
+  /** URL of the media already stored on the server (for preview). */
   url: string | null;
   /** Newly picked media, uploaded only when the question is saved. */
   blob: Blob | null;
@@ -150,9 +152,10 @@ type MediaSlot = {
   preview: string | null;
 };
 
-const emptyMediaSlot = (): MediaSlot => ({ url: null, blob: null, name: "", preview: null });
+const emptyMediaSlot = (): MediaSlot => ({ id: null, url: null, blob: null, name: "", preview: null });
 
-const mediaSlotFromUrl = (url: string | null): MediaSlot => ({
+const mediaSlotFromQuestion = (id: string | null, url: string | null): MediaSlot => ({
+  id,
   url,
   blob: null,
   name: "",
@@ -177,9 +180,9 @@ async function resolveMediaSlot(
   upload: ReturnType<typeof useUploadMedia>,
   slot: MediaSlot,
 ): Promise<string | null> {
-  if (!slot.blob) return slot.url;
+  if (!slot.blob) return slot.id;
   const uploaded = await upload.mutateAsync({ blob: slot.blob, name: slot.name || "media" });
-  return uploaded.url;
+  return uploaded.id;
 }
 
 function toRoundInput(r: Round): RoundInput {
@@ -717,8 +720,8 @@ function toQDraft(categoryId: string, q: Question): QDraft {
     columnIndex: q.column_index,
     question_text: q.question_text,
     answer_text: q.answer_text,
-    questionMedia: mediaSlotFromUrl(q.question_media_url),
-    answerMedia: mediaSlotFromUrl(q.answer_media_url),
+    questionMedia: mediaSlotFromQuestion(q.question_media_id, q.question_media_url),
+    answerMedia: mediaSlotFromQuestion(q.answer_media_id, q.answer_media_url),
     options: q.options ?? [],
   };
 }
@@ -761,8 +764,8 @@ function CategoryCard({
       column_index: draft.columnIndex,
       question_text: draft.question_text,
       answer_text: draft.answer_text,
-      question_media_url: await resolveMediaSlot(upload, draft.questionMedia),
-      answer_media_url: await resolveMediaSlot(upload, draft.answerMedia),
+      question_media_id: await resolveMediaSlot(upload, draft.questionMedia),
+      answer_media_id: await resolveMediaSlot(upload, draft.answerMedia),
       options: [],
     };
     if (draft.id) await updateQuestion.mutateAsync({ id: draft.id, input });
@@ -914,8 +917,8 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
       column_index: 0,
       question_text: draft.question_text,
       answer_text: draft.answer_text,
-      question_media_url: await resolveMediaSlot(upload, draft.questionMedia),
-      answer_media_url: null,
+      question_media_id: await resolveMediaSlot(upload, draft.questionMedia),
+      answer_media_id: null,
       options: round.type === "choice" ? draft.options : [],
     };
     if (draft.id) await updateQuestion.mutateAsync({ id: draft.id, input });
@@ -1167,7 +1170,7 @@ function QuestionPanel({
       setAudioFile(file);
       return;
     }
-    setSlot(target, { url: null, blob: file, name: file.name, preview: URL.createObjectURL(file) });
+    setSlot(target, { id: null, url: null, blob: file, name: file.name, preview: URL.createObjectURL(file) });
   }
 
   function onFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -1181,6 +1184,7 @@ function QuestionPanel({
     setCrop(null);
     setLocalError(null);
     setSlot(target, {
+      id: null,
       url: null,
       blob,
       name: `${target === "answer" ? "answer" : "question"}.${ext}`,
@@ -1195,6 +1199,7 @@ function QuestionPanel({
     }
     setLocalError(null);
     setSlot(target, {
+      id: null,
       url: null,
       blob,
       name: `video.${ext}`,
@@ -1205,6 +1210,7 @@ function QuestionPanel({
   function applyAudioFragment(target: AudioTarget, fragment: AudioFragment) {
     setLocalError(null);
     setSlot(target, {
+      id: null,
       url: null,
       blob: fragment.blob,
       name: fragment.name,

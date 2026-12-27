@@ -23,15 +23,17 @@ type Room struct {
 	EndedAt              *time.Time `json:"ended_at"`
 }
 
-// Participant is a player inside a single room.
+// Participant is a player inside a single room. The avatar is referenced by its
+// media object id; the URL is resolved on read.
 type Participant struct {
-	ID         string    `json:"id"`
-	RoomID     string    `json:"room_id"`
-	Nickname   string    `json:"nickname"`
-	Score      int32     `json:"score"`
-	AvatarURL  *string   `json:"avatar_url"`
-	JoinedAt   time.Time `json:"joined_at"`
-	LastSeenAt time.Time `json:"last_seen_at"`
+	ID            string    `json:"id"`
+	RoomID        string    `json:"room_id"`
+	Nickname      string    `json:"nickname"`
+	Score         int32     `json:"score"`
+	AvatarMediaID *string   `json:"avatar_media_id"`
+	AvatarURL     *string   `json:"avatar_url"`
+	JoinedAt      time.Time `json:"joined_at"`
+	LastSeenAt    time.Time `json:"last_seen_at"`
 }
 
 // RoomInfo is the public summary shown on the participant join page.

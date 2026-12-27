@@ -886,6 +886,13 @@ func (r *Room) revealAnswer() {
 	}
 	r.current.questionHidden = false
 	r.current.revealed = true
+	// No responder to score: the host is revealing the answer mid-question, so
+	// the cell is finished and should not stay open on the board.
+	if len(r.buzzed) == 0 {
+		r.answered[r.current.q.ID] = true
+		r.stopTimerLocked()
+		r.current.deadline = 0
+	}
 	if r.phase != PhaseCompleted {
 		r.phase = PhaseAnswerRevealed
 	}
