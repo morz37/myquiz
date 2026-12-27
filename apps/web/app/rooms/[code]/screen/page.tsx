@@ -6,6 +6,7 @@ import QRCode from "react-qr-code";
 import { useMe } from "@/lib/auth";
 import { type GameState, formatReaction, useGameSocket } from "@/lib/game";
 import { Countdown } from "@/components/countdown";
+import { StageMedia, type StageMode } from "@/components/media-stage";
 
 const subscribeOrigin = () => () => {};
 
@@ -42,6 +43,13 @@ function Route() {
     }
   }, [state?.last_result]);
 
+  useEffect(() => {
+    const t = state?.theme;
+    if (t === "light" || t === "dark") {
+      document.documentElement.setAttribute("data-theme", t);
+    }
+  }, [state?.theme]);
+
   if (isLoading || !user) return null;
 
   const joinUrl = origin ? `${origin}/r/${code}` : `/r/${code}`;
@@ -57,6 +65,12 @@ function Route() {
       phase === "answer_revealed" ||
       phase === "retry" ||
       (phase === "completed" && Boolean(c?.revealed)));
+
+  // Question media follows the game phase: plays while the question is open,
+  // pauses when someone buzzes (resuming on a wrong answer), and is stopped
+  // when the answer is revealed.
+  const questionMediaVisible = Boolean(c && !c.question_hidden && !buzzer && !c.revealed);
+  const questionMediaMode: StageMode = phase === "playing" || phase === "retry" ? "play" : "pause";
 
   return (
     <div className="flex min-h-dvh flex-col p-6">
@@ -94,10 +108,11 @@ function Route() {
             const round = state.board[state.round_index];
             if (!round) return null;
             return (
-              <div
-                className="grid w-full gap-3"
-                style={{ gridTemplateColumns: `minmax(140px,180px) repeat(${round.values.length}, minmax(72px,1fr))` }}
-              >
+              <div className="w-full rounded-3xl p-6" style={{ backgroundColor: "lab(80% 4.81 31.88)" }}>
+                <div
+                  className="grid w-full gap-3"
+                  style={{ gridTemplateColumns: `minmax(140px,180px) repeat(${round.values.length}, minmax(72px,1fr))` }}
+                >
                 <div />
                 {round.values.map((v) => (
                   <div key={v} className="text-center text-xl font-bold text-white/60">
@@ -130,9 +145,15 @@ function Route() {
                     })}
                   </Fragment>
                 ))}
+                </div>
               </div>
             );
-          })()}
+          })()}        </div>
+      )}
+
+      {status !== "lobby" && status !== "finished" && c && c.answer_deadline > 0 && (
+        <div className="mx-auto mt-4 w-full px-[10%]">
+          <Countdown deadline={c.answer_deadline} totalMs={c.answer_time_limit_s * 1000} />
         </div>
       )}
 
@@ -158,39 +179,57 @@ function Route() {
       )}
 
       {showModal && c && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/75 p-8">
-          <div className="flex h-[80vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#0a0a0f]/95 p-8 text-center shadow-2xl backdrop-blur-xl">
+        <div className="scrim fixed inset-0 z-40 flex items-center justify-center p-8">
+          <div className="question-modal panel flex h-[80vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/10 p-8 text-center shadow-2xl backdrop-blur-xl">
             <p className="shrink-0 text-lg text-white/50">
               {c.category_title} · {c.value}
             </p>
 
             <div className="flex flex-1 flex-col items-center justify-center gap-6 overflow-auto">
-              {buzzer ? (
-                <div className="flex flex-col items-center gap-4">
-                  <Avatar url={buzzerScore?.avatar_url ?? null} name={buzzer.nickname} size={160} />
-                  <p className="text-4xl font-extrabold text-white/95">{buzzer.nickname}</p>
-                  <p className="text-xl font-semibold text-orange-300">
-                    Реакция: {formatReaction(buzzer.reaction_ms)}
-                  </p>
+              {c.revealed ? (
+                <div className="answer-reveal flex w-full max-w-3xl flex-col items-center gap-4 rounded-3xl border border-emerald-400/40 bg-emerald-500/10 px-8 py-8 text-center">
+                  <p className="text-sm text-emerald-200/80">Ответ</p>
+                  {c.answer_text && <p className="text-4xl font-bold text-emerald-100">{c.answer_text}</p>}
+                  {c.answer_media_url && (
+                    <StageMedia
+                      url={c.answer_media_url}
+                      mode="play"
+                      className="w-full max-w-2xl"
+                      imgClassName="max-h-[35vh] rounded-2xl object-contain"
+                    />
+                  )}
                 </div>
-              ) : c.question_hidden ? (
-                <p className="accent-text text-5xl font-extrabold">{c.category_title}</p>
               ) : (
                 <>
-                  <p className="text-4xl font-bold text-white/95">{c.question_text}</p>
+                  {buzzer ? (
+                    <div className="flex flex-col items-center gap-4">
+                      <Avatar url={buzzerScore?.avatar_url ?? null} name={buzzer.nickname} size={160} />
+                      <p className="text-4xl font-extrabold text-white/95">{buzzer.nickname}</p>
+                      <p className="text-xl font-semibold text-orange-300">
+                        Реакция: {formatReaction(buzzer.reaction_ms)}
+                      </p>
+                    </div>
+                  ) : c.question_hidden ? (
+                    <p className="accent-text text-5xl font-extrabold">{c.category_title}</p>
+                  ) : (
+                    c.question_text && <p className="text-4xl font-bold text-white/95">{c.question_text}</p>
+                  )}
                   {c.question_media_url && (
-                    <img src={c.question_media_url} alt="" className="max-h-[45vh] rounded-3xl object-contain" />
+                    <div
+                      key={`${c.question_media_url}-${state?.replay_tick ?? 0}`}
+                      className={questionMediaVisible ? "flex w-full justify-center" : "hidden"}
+                    >
+                      <StageMedia
+                        url={c.question_media_url}
+                        mode={questionMediaMode}
+                        className="w-full max-w-2xl"
+                        imgClassName="max-h-[45vh] rounded-3xl object-contain"
+                      />
+                    </div>
                   )}
                 </>
               )}
             </div>
-
-            {c.revealed && (
-              <div className="mt-4 shrink-0 rounded-3xl border border-emerald-400/40 bg-emerald-500/10 px-8 py-5">
-                <p className="text-sm text-emerald-200/80">Ответ</p>
-                <p className="text-3xl font-bold text-emerald-100">{c.answer_text}</p>
-              </div>
-            )}
           </div>
         </div>
       )}

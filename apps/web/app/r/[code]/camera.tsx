@@ -73,7 +73,7 @@ export function CameraCapture({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+    <div className="scrim fixed inset-0 z-50 flex items-center justify-center p-4">
       <div className="glass w-full max-w-md p-5">
         <h2 className="text-lg font-semibold text-white/90">Сделайте селфи</h2>
         <div className="relative mt-4 aspect-square w-full overflow-hidden rounded-2xl bg-black">

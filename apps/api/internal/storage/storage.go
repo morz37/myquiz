@@ -16,6 +16,7 @@ import (
 // Storage stores media objects and returns their public URLs.
 type Storage interface {
 	Upload(ctx context.Context, key string, r io.Reader, size int64, contentType string) (string, error)
+	Delete(ctx context.Context, key string) error
 }
 
 // --- MinIO driver (primary) ---
@@ -82,6 +83,11 @@ func (s *MinioStorage) Upload(ctx context.Context, key string, r io.Reader, size
 	return s.publicURL + "/" + key, nil
 }
 
+// Delete removes an object from the bucket.
+func (s *MinioStorage) Delete(ctx context.Context, key string) error {
+	return s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
+}
+
 // --- Filesystem driver (dev fallback) ---
 
 // FSStorage writes objects to a local directory served by the API.
@@ -116,4 +122,13 @@ func (s *FSStorage) Upload(_ context.Context, key string, r io.Reader, _ int64, 
 		return "", err
 	}
 	return s.publicURL + "/" + key, nil
+}
+
+// Delete removes the file backing the object.
+func (s *FSStorage) Delete(_ context.Context, key string) error {
+	path := filepath.Join(s.dir, filepath.Clean("/"+key))
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }

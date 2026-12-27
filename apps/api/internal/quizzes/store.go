@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/google/uuid"
@@ -16,7 +17,7 @@ import (
 var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
 
 const (
-	quizColumns     = "id, owner_id, title, description, default_time_limit_s, default_points, show_scores, created_at, updated_at"
+	quizColumns     = "id, owner_id, title, description, default_time_limit_s, answer_time_limit_s, default_points, show_scores, created_at, updated_at"
 	roundColumns    = "id, quiz_id, type, title, host_comment, negative_on_wrong, answer_mode, first_value, value_step, column_count, timer_enabled, question_display, host_picks_responder, position, created_at, updated_at"
 	categoryColumns = "id, round_id, title, host_comment, position, created_at, updated_at"
 	questionColumns = "id, category_id, column_index, question_text, answer_text, question_media_url, answer_media_url, options, position, created_at, updated_at"
@@ -50,7 +51,7 @@ func (s *Store) List(ctx context.Context, ownerID string) ([]Quiz, error) {
 	query, args, err := psql.
 		Select(
 			"q.id", "q.owner_id", "q.title", "q.description",
-			"q.default_time_limit_s", "q.default_points",
+			"q.default_time_limit_s", "q.answer_time_limit_s", "q.default_points",
 			"q.created_at", "q.updated_at",
 			"(SELECT COUNT(*) FROM questions qu JOIN categories c ON c.id = qu.category_id JOIN rounds r ON r.id = c.round_id WHERE r.quiz_id = q.id) AS question_count",
 		).
@@ -73,7 +74,7 @@ func (s *Store) List(ctx context.Context, ownerID string) ([]Quiz, error) {
 		var q Quiz
 		if err := rows.Scan(
 			&q.ID, &q.OwnerID, &q.Title, &q.Description,
-			&q.DefaultTimeLimitS, &q.DefaultPoints,
+			&q.DefaultTimeLimitS, &q.AnswerTimeLimitS, &q.DefaultPoints,
 			&q.CreatedAt, &q.UpdatedAt, &q.QuestionCount,
 		); err != nil {
 			return nil, err
@@ -87,8 +88,8 @@ func (s *Store) List(ctx context.Context, ownerID string) ([]Quiz, error) {
 func (s *Store) Create(ctx context.Context, ownerID string, in QuizInput) (Quiz, error) {
 	query, args, err := psql.
 		Insert("quizzes").
-		Columns("id", "owner_id", "title", "description", "default_time_limit_s", "default_points", "show_scores").
-		Values(uuid.NewString(), ownerID, in.Title, in.Description, in.DefaultTimeLimitS, in.DefaultPoints, in.ShowScores).
+		Columns("id", "owner_id", "title", "description", "default_time_limit_s", "answer_time_limit_s", "default_points", "show_scores").
+		Values(uuid.NewString(), ownerID, in.Title, in.Description, in.DefaultTimeLimitS, in.AnswerTimeLimitS, in.DefaultPoints, in.ShowScores).
 		Suffix("RETURNING " + quizColumns).
 		ToSql()
 	if err != nil {
@@ -118,6 +119,7 @@ func (s *Store) Update(ctx context.Context, ownerID, quizID string, in QuizInput
 		Set("title", in.Title).
 		Set("description", in.Description).
 		Set("default_time_limit_s", in.DefaultTimeLimitS).
+		Set("answer_time_limit_s", in.AnswerTimeLimitS).
 		Set("default_points", in.DefaultPoints).
 		Set("show_scores", in.ShowScores).
 		Set("updated_at", sq.Expr("now()")).
@@ -153,19 +155,20 @@ func (s *Store) BoardByQuiz(ctx context.Context, quizID string) ([]Round, error)
 	return rounds, err
 }
 
-// QuizMeta returns a quiz's title, default time limit and score visibility (no ownership check).
-func (s *Store) QuizMeta(ctx context.Context, quizID string) (string, int32, bool, error) {
-	query, args, err := psql.Select("title", "default_time_limit_s", "show_scores").From("quizzes").Where("id = ?", quizID).ToSql()
+// QuizMeta returns a quiz's title, default time limit, answer time limit and score visibility (no ownership check).
+func (s *Store) QuizMeta(ctx context.Context, quizID string) (string, int32, int32, bool, error) {
+	query, args, err := psql.Select("title", "default_time_limit_s", "answer_time_limit_s", "show_scores").From("quizzes").Where("id = ?", quizID).ToSql()
 	if err != nil {
-		return "", 0, true, err
+		return "", 0, 0, true, err
 	}
 	var title string
 	var tls int32
+	var atl int32
 	var showScores bool
-	if err := s.pool.QueryRow(ctx, query, args...).Scan(&title, &tls, &showScores); err != nil {
-		return "", 0, true, err
+	if err := s.pool.QueryRow(ctx, query, args...).Scan(&title, &tls, &atl, &showScores); err != nil {
+		return "", 0, 0, true, err
 	}
-	return title, tls, showScores, nil
+	return title, tls, atl, showScores, nil
 }
 
 // --- Rounds ---
@@ -374,6 +377,58 @@ func (s *Store) DeleteQuestion(ctx context.Context, ownerID, quizID, questionID 
 		return err
 	}
 	return s.deleteWhere(ctx, "questions", "id", questionID)
+}
+
+// MediaURLs returns the non-empty question and answer media URLs referenced by
+// the given scope (question, category, round or quiz).
+func (s *Store) MediaURLs(ctx context.Context, scope, id string) ([]string, error) {
+	sel := psql.Select("qu.question_media_url", "qu.answer_media_url").From("questions AS qu")
+	switch scope {
+	case MediaScopeQuestion:
+		sel = sel.Where("qu.id = ?", id)
+	case MediaScopeCategory:
+		sel = sel.
+			InnerJoin("categories AS c ON c.id = qu.category_id").
+			Where("c.id = ?", id)
+	case MediaScopeRound:
+		sel = sel.
+			InnerJoin("categories AS c ON c.id = qu.category_id").
+			InnerJoin("rounds AS r ON r.id = c.round_id").
+			Where("c.round_id = ?", id)
+	case MediaScopeQuiz:
+		sel = sel.
+			InnerJoin("categories AS c ON c.id = qu.category_id").
+			InnerJoin("rounds AS r ON r.id = c.round_id").
+			Where("r.quiz_id = ?", id)
+	default:
+		return nil, fmt.Errorf("unknown media scope %q", scope)
+	}
+
+	query, args, err := sel.ToSql()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	seen := map[string]bool{}
+	urls := []string{}
+	for rows.Next() {
+		var questionURL, answerURL *string
+		if err := rows.Scan(&questionURL, &answerURL); err != nil {
+			return nil, err
+		}
+		for _, u := range []*string{questionURL, answerURL} {
+			if u != nil && *u != "" && !seen[*u] {
+				seen[*u] = true
+				urls = append(urls, *u)
+			}
+		}
+	}
+	return urls, rows.Err()
 }
 
 // --- helpers ---
@@ -612,7 +667,7 @@ func scanQuiz(row pgx.Row) (Quiz, error) {
 	var q Quiz
 	err := row.Scan(
 		&q.ID, &q.OwnerID, &q.Title, &q.Description,
-		&q.DefaultTimeLimitS, &q.DefaultPoints, &q.ShowScores, &q.CreatedAt, &q.UpdatedAt,
+		&q.DefaultTimeLimitS, &q.AnswerTimeLimitS, &q.DefaultPoints, &q.ShowScores, &q.CreatedAt, &q.UpdatedAt,
 	)
 	return q, err
 }

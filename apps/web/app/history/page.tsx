@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { HostShell } from "@/components/host-shell";
+import { useConfirm } from "@/components/confirm-dialog";
 import { useDeleteAllRooms, useHostRooms } from "@/lib/rooms";
 
 const roomStatusLabel: Record<string, string> = {
@@ -14,6 +15,7 @@ const roomStatusLabel: Record<string, string> = {
 export default function HistoryPage() {
   const rooms = useHostRooms();
   const deleteAll = useDeleteAllRooms();
+  const confirmAction = useConfirm();
   const [query, setQuery] = useState("");
 
   const filtered = (rooms.data ?? []).filter((r) => {
@@ -22,9 +24,13 @@ export default function HistoryPage() {
     return r.quiz_title.toLowerCase().includes(q) || r.code.toLowerCase().includes(q);
   });
 
-  function clearHistory() {
-    if (!confirm("Удалить всю историю игр? Это действие нельзя отменить.")) return;
-    if (!confirm("Точно удалить всю историю? Подтвердите ещё раз.")) return;
+  async function clearHistory() {
+    const ok = await confirmAction({
+      title: "Очистить историю игр?",
+      description: "Все записи об играх будут удалены безвозвратно.",
+      confirmLabel: "Очистить",
+    });
+    if (!ok) return;
     deleteAll.mutate();
   }
 

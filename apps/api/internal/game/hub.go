@@ -170,6 +170,36 @@ func (h *Hub) Resume(ctx context.Context, room rooms.Room) error {
 	return nil
 }
 
+// AcceptLateBuzz lets the player who pressed after the timer answer the question.
+func (h *Hub) AcceptLateBuzz(ctx context.Context, room rooms.Room) error {
+	r, err := h.getOrCreate(ctx, room)
+	if err != nil {
+		return err
+	}
+	r.acceptLateBuzz()
+	return nil
+}
+
+// DenyLateBuzz dismisses the late press request.
+func (h *Hub) DenyLateBuzz(ctx context.Context, room rooms.Room) error {
+	r, err := h.getOrCreate(ctx, room)
+	if err != nil {
+		return err
+	}
+	r.denyLateBuzz()
+	return nil
+}
+
+// ReplayQuestion restarts the question timer and the question media playback.
+func (h *Hub) ReplayQuestion(ctx context.Context, room rooms.Room) error {
+	r, err := h.getOrCreate(ctx, room)
+	if err != nil {
+		return err
+	}
+	r.replayQuestion()
+	return nil
+}
+
 // SetRound switches the active round.
 func (h *Hub) SetRound(ctx context.Context, room rooms.Room, index int) error {
 	r, err := h.getOrCreate(ctx, room)
@@ -177,6 +207,16 @@ func (h *Hub) SetRound(ctx context.Context, room rooms.Room, index int) error {
 		return err
 	}
 	r.setRound(index)
+	return nil
+}
+
+// SetTheme sets the client theme broadcast to the room (host-controlled).
+func (h *Hub) SetTheme(ctx context.Context, room rooms.Room, theme string) error {
+	r, err := h.getOrCreate(ctx, room)
+	if err != nil {
+		return err
+	}
+	r.setTheme(theme)
 	return nil
 }
 
@@ -270,7 +310,9 @@ type Room struct {
 	status      string
 	quizTitle   string
 	defaultTime int32
+	answerTime  int32
 	showScores  bool
+	theme       string
 	rounds      []quizzes.Round
 	loaded      bool
 	roundIndex  int
@@ -281,6 +323,9 @@ type Room struct {
 	paused       bool
 	attemptStart int64
 	buzzed       []BuzzEntry
+	lateBuzz     *BuzzEntry
+	lateDenied   map[string]bool
+	replayTick   int
 	wrongPlayers map[string]bool
 	attemptLog   []AttemptEntry
 
@@ -288,6 +333,9 @@ type Room struct {
 	answers     map[string]string
 	timer       *time.Timer
 	remainingMs int64
+
+	answerTimer    *time.Timer
+	answerDeadline int64
 
 	lastResult string
 
@@ -316,7 +364,7 @@ func (r *Room) ensureLoaded(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	title, defaultTime, showScores, err := r.hub.quizzesStore.QuizMeta(ctx, r.quizID)
+	title, defaultTime, answerTime, showScores, err := r.hub.quizzesStore.QuizMeta(ctx, r.quizID)
 	if err != nil {
 		return err
 	}
@@ -325,6 +373,7 @@ func (r *Room) ensureLoaded(ctx context.Context) error {
 	r.rounds = rounds
 	r.quizTitle = title
 	r.defaultTime = defaultTime
+	r.answerTime = answerTime
 	r.showScores = showScores
 	r.loaded = true
 	r.mu.Unlock()
@@ -366,6 +415,12 @@ func (r *Room) buzzOpenLocked() bool {
 		return false
 	}
 	return r.phase == PhasePlaying || r.phase == PhaseRetry
+}
+
+// resetLateLocked clears the "pressed after the timer" request for the current question.
+func (r *Room) resetLateLocked() {
+	r.lateBuzz = nil
+	r.lateDenied = map[string]bool{}
 }
 
 func (r *Room) state(ctx context.Context, host bool) State {
@@ -413,6 +468,8 @@ func (r *Room) state(ctx context.Context, host bool) State {
 			Options:          opts,
 			TimeLimitS:       r.defaultTime,
 			Deadline:         r.current.deadline,
+			AnswerTimeLimitS: r.answerTime,
+			AnswerDeadline:   r.answerDeadline,
 			QuestionHidden:   r.current.questionHidden,
 			Revealed:         r.current.revealed,
 			NegativeOnWrong:  r.current.round.NegativeOnWrong,
@@ -449,11 +506,17 @@ func (r *Room) state(ctx context.Context, host bool) State {
 		wrong = append(wrong, pid)
 	}
 
+	lateDenied := make([]string, 0, len(r.lateDenied))
+	for pid := range r.lateDenied {
+		lateDenied = append(lateDenied, pid)
+	}
+
 	st := State{
 		Type:           EventState,
 		Status:         r.status,
 		QuizTitle:      r.quizTitle,
 		ShowScores:     r.showScores,
+		Theme:          r.theme,
 		RoundType:      roundType,
 		RoundIndex:     r.roundIndex,
 		RoundCount:     len(r.rounds),
@@ -464,6 +527,9 @@ func (r *Room) state(ctx context.Context, host bool) State {
 		Phase:          r.phase,
 		Paused:         r.paused,
 		BuzzOpen:       r.buzzOpenLocked(),
+		LateBuzz:       copyBuzzEntry(r.lateBuzz),
+		LateDenied:     lateDenied,
+		ReplayTick:     r.replayTick,
 		Buzzed:         append([]BuzzEntry{}, r.buzzed...),
 		WrongPlayers:   wrong,
 		AttemptLog:     append([]AttemptEntry{}, r.attemptLog...),
@@ -541,9 +607,11 @@ func (r *Room) selectQuestion(questionID string) error {
 	r.phase = PhaseQuestionSelected
 	r.paused = false
 	r.buzzed = nil
+	r.resetLateLocked()
 	r.wrongPlayers = map[string]bool{}
 	r.attemptLog = nil
 	r.lastResult = ""
+	r.stopTimerLocked()
 	r.mu.Unlock()
 
 	r.broadcast(context.Background())
@@ -563,6 +631,11 @@ func (r *Room) stopTimerLocked() {
 		r.timer.Stop()
 		r.timer = nil
 	}
+	if r.answerTimer != nil {
+		r.answerTimer.Stop()
+		r.answerTimer = nil
+	}
+	r.answerDeadline = 0
 }
 
 func (r *Room) timerFullMsLocked() int64 {
@@ -590,8 +663,8 @@ func (r *Room) armTimerLocked(ms int64) {
 // timerExpired pauses the round when time runs out; the host decides what's next.
 func (r *Room) timerExpired() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.phase != PhasePlaying {
+		r.mu.Unlock()
 		return
 	}
 	r.timer = nil
@@ -599,6 +672,36 @@ func (r *Room) timerExpired() {
 	r.remainingMs = 0
 	if r.current != nil {
 		r.current.deadline = 0
+	}
+	r.mu.Unlock()
+	r.broadcast(context.Background())
+}
+
+// answerTimeout fires when a responder did not answer within answer_time_limit_s;
+// it treats the responder as wrong, opening a new attempt.
+func (r *Room) answerTimeout() {
+	r.mu.Lock()
+	if r.phase != PhaseAnswerLocked || r.current == nil || len(r.buzzed) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	entry := r.buzzed[0]
+	value := r.current.value
+	negative := r.current.round.NegativeOnWrong
+	r.answerTimer = nil
+	r.answerDeadline = 0
+	r.attemptLog = append(r.attemptLog, AttemptEntry{ParticipantID: entry.ParticipantID, Nickname: entry.Nickname, ReactionMs: entry.ReactionMs, Correct: false})
+	r.wrongPlayers[entry.ParticipantID] = true
+	r.buzzed = nil
+	r.resetLateLocked()
+	r.phase = PhaseRetry
+	r.lastResult = "wrong"
+	r.attemptStart = time.Now().UnixMilli()
+	r.armTimerLocked(r.remainingMs)
+	r.mu.Unlock()
+
+	if negative {
+		r.addScore(entry.ParticipantID, -value)
 	}
 	r.broadcast(context.Background())
 }
@@ -618,6 +721,7 @@ func (r *Room) showQuestion() {
 		}
 		r.current.questionHidden = false
 		r.buzzed = nil
+		r.resetLateLocked()
 		r.paused = false
 		r.phase = PhasePlaying
 		r.attemptStart = time.Now().UnixMilli()
@@ -687,10 +791,7 @@ func (r *Room) completeQuestion() {
 		r.mu.Unlock()
 		return
 	}
-	if r.timer != nil {
-		r.timer.Stop()
-		r.timer = nil
-	}
+	r.stopTimerLocked()
 	r.current.revealed = true
 	r.current.questionHidden = false
 	r.current.deadline = 0
@@ -723,6 +824,7 @@ func (r *Room) hideCurrent() {
 	r.current = nil
 	r.phase = PhaseWaiting
 	r.buzzed = nil
+	r.resetLateLocked()
 	r.paused = false
 	r.mu.Unlock()
 	r.broadcast(context.Background())
@@ -768,6 +870,7 @@ func (r *Room) skipQuestion() {
 	r.phase = PhaseCompleted
 	r.lastResult = "skip"
 	r.buzzed = nil
+	r.resetLateLocked()
 	r.paused = false
 	r.stopTimerLocked()
 	r.current.deadline = 0
@@ -807,6 +910,7 @@ func (r *Room) markCorrect() {
 	r.phase = PhaseCompleted
 	r.lastResult = "correct"
 	r.buzzed = nil
+	r.resetLateLocked()
 	r.stopTimerLocked()
 	r.current.deadline = 0
 	r.mu.Unlock()
@@ -827,6 +931,7 @@ func (r *Room) markWrong() {
 	r.attemptLog = append(r.attemptLog, AttemptEntry{ParticipantID: entry.ParticipantID, Nickname: entry.Nickname, ReactionMs: entry.ReactionMs, Correct: false})
 	r.wrongPlayers[entry.ParticipantID] = true
 	r.buzzed = nil
+	r.resetLateLocked()
 	r.phase = PhaseRetry
 	r.lastResult = "wrong"
 	r.attemptStart = time.Now().UnixMilli()
@@ -875,15 +980,33 @@ func (r *Room) resume() {
 }
 
 // buzz records a participant pressing the answer button first this attempt.
+// A press after the question timer expired is kept as a late request for the host.
 func (r *Room) buzz(participantID, nickname string) {
 	if participantID == "" {
 		return
 	}
 	r.mu.Lock()
-	if !r.buzzOpenLocked() || len(r.buzzed) > 0 || r.wrongPlayers[participantID] || r.current.round.Type != quizzes.RoundSvoya {
+	if r.current == nil || r.current.round.Type != quizzes.RoundSvoya || r.current.revealed || r.wrongPlayers[participantID] {
 		r.mu.Unlock()
 		return
 	}
+
+	if !r.buzzOpenLocked() || len(r.buzzed) > 0 {
+		// The window is closed (timer expired or already answered): ask the host.
+		if r.paused && r.phase == PhasePlaying && r.lateBuzz == nil && !r.lateDenied[participantID] {
+			reaction := time.Now().UnixMilli() - r.attemptStart
+			if reaction < 0 {
+				reaction = 0
+			}
+			r.lateBuzz = &BuzzEntry{ParticipantID: participantID, Nickname: nickname, ReactionMs: reaction}
+			r.mu.Unlock()
+			r.broadcast(context.Background())
+			return
+		}
+		r.mu.Unlock()
+		return
+	}
+
 	reaction := time.Now().UnixMilli() - r.attemptStart
 	r.buzzed = []BuzzEntry{{ParticipantID: participantID, Nickname: nickname, ReactionMs: reaction}}
 	r.phase = PhaseAnswerLocked
@@ -895,6 +1018,67 @@ func (r *Room) buzz(participantID, nickname string) {
 		}
 	}
 	r.armTimerLocked(0)
+	if r.answerTime > 0 {
+		r.answerDeadline = time.Now().Add(time.Duration(r.answerTime) * time.Second).UnixMilli()
+		r.answerTimer = time.AfterFunc(time.Duration(r.answerTime)*time.Second, r.answerTimeout)
+	}
+	r.mu.Unlock()
+	r.broadcast(context.Background())
+}
+
+// acceptLateBuzz lets the player who pressed after the timer answer the question.
+func (r *Room) acceptLateBuzz() {
+	r.mu.Lock()
+	if r.current == nil || r.lateBuzz == nil || r.phase != PhasePlaying {
+		r.mu.Unlock()
+		return
+	}
+	r.buzzed = []BuzzEntry{*r.lateBuzz}
+	r.lateBuzz = nil
+	r.phase = PhaseAnswerLocked
+	r.paused = false
+	r.remainingMs = 0
+	r.armTimerLocked(0)
+	if r.answerTime > 0 {
+		r.answerDeadline = time.Now().Add(time.Duration(r.answerTime) * time.Second).UnixMilli()
+		r.answerTimer = time.AfterFunc(time.Duration(r.answerTime)*time.Second, r.answerTimeout)
+	}
+	r.mu.Unlock()
+	r.broadcast(context.Background())
+}
+
+// denyLateBuzz dismisses the request and ignores further late presses by that player.
+func (r *Room) denyLateBuzz() {
+	r.mu.Lock()
+	if r.lateBuzz == nil {
+		r.mu.Unlock()
+		return
+	}
+	if r.lateDenied == nil {
+		r.lateDenied = map[string]bool{}
+	}
+	r.lateDenied[r.lateBuzz.ParticipantID] = true
+	r.lateBuzz = nil
+	r.mu.Unlock()
+	r.broadcast(context.Background())
+}
+
+// replayQuestion restarts the question timer and asks clients to play the media again.
+func (r *Room) replayQuestion() {
+	r.mu.Lock()
+	if r.current == nil || r.current.revealed {
+		r.mu.Unlock()
+		return
+	}
+	if r.phase != PhasePlaying && r.phase != PhaseRetry {
+		r.phase = PhasePlaying
+	}
+	r.paused = false
+	r.remainingMs = 0
+	r.resetLateLocked()
+	r.attemptStart = time.Now().UnixMilli()
+	r.replayTick++
+	r.armTimerLocked(r.timerFullMsLocked())
 	r.mu.Unlock()
 	r.broadcast(context.Background())
 }
@@ -918,14 +1102,12 @@ func (r *Room) setRound(index int) {
 	r.phase = PhaseWaiting
 	r.paused = false
 	r.buzzed = nil
+	r.resetLateLocked()
 	r.wrongPlayers = map[string]bool{}
 	r.attemptLog = nil
 	r.qIndex = 0
 	r.answers = map[string]string{}
-	if r.timer != nil {
-		r.timer.Stop()
-		r.timer = nil
-	}
+	r.stopTimerLocked()
 	r.mu.Unlock()
 
 	dbctx, cancel := r.hub.dbCtx()
@@ -933,6 +1115,13 @@ func (r *Room) setRound(index int) {
 	if err := r.hub.roomsStore.SetRoundIndex(dbctx, r.id, int32(index)); err != nil {
 		r.hub.log.Error("set round", "err", err)
 	}
+	r.broadcast(context.Background())
+}
+
+func (r *Room) setTheme(theme string) {
+	r.mu.Lock()
+	r.theme = theme
+	r.mu.Unlock()
 	r.broadcast(context.Background())
 }
 
@@ -946,10 +1135,8 @@ func (r *Room) finish() {
 	r.phase = PhaseWaiting
 	r.current = nil
 	r.buzzed = nil
-	if r.timer != nil {
-		r.timer.Stop()
-		r.timer = nil
-	}
+	r.resetLateLocked()
+	r.stopTimerLocked()
 	r.mu.Unlock()
 
 	dbctx, cancel := r.hub.dbCtx()
@@ -1034,11 +1221,18 @@ func mustJSON(v any) []byte {
 	}
 	return data
 }
-
 func copyAnswers(m map[string]string) map[string]string {
 	out := make(map[string]string, len(m))
 	for k, v := range m {
 		out[k] = v
 	}
 	return out
+}
+
+func copyBuzzEntry(e *BuzzEntry) *BuzzEntry {
+	if e == nil {
+		return nil
+	}
+	cp := *e
+	return &cp
 }

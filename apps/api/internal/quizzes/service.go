@@ -148,6 +148,11 @@ func (s *Service) DeleteQuestion(ctx context.Context, ownerID, quizID, questionI
 	return s.store.DeleteQuestion(ctx, ownerID, quizID, questionID)
 }
 
+// MediaURLs returns media URLs referenced by a question, category, round or quiz.
+func (s *Service) MediaURLs(ctx context.Context, scope, id string) ([]string, error) {
+	return s.store.MediaURLs(ctx, scope, id)
+}
+
 // ValidateQuizInput checks quiz metadata fields.
 func ValidateQuizInput(in QuizInput) error {
 	title := strings.TrimSpace(in.Title)
@@ -160,6 +165,8 @@ func ValidateQuizInput(in QuizInput) error {
 		return invalid("description must be at most 2000 characters")
 	case in.DefaultTimeLimitS < 5 || in.DefaultTimeLimitS > 600:
 		return invalid("default_time_limit_s must be between 5 and 600")
+	case in.AnswerTimeLimitS != 0 && (in.AnswerTimeLimitS < 3 || in.AnswerTimeLimitS > 600):
+		return invalid("answer_time_limit_s must be 0 (off) or between 3 and 600")
 	case in.DefaultPoints < 0 || in.DefaultPoints > 100000:
 		return invalid("default_points must be between 0 and 100000")
 	}
@@ -204,13 +211,15 @@ func ValidateCategoryInput(in CategoryInput) error {
 
 // ValidateQuestionInput checks a question payload.
 func ValidateQuestionInput(in QuestionInput) error {
+	hasMedia := in.QuestionMediaURL != nil && strings.TrimSpace(*in.QuestionMediaURL) != ""
+	hasAnswerMedia := in.AnswerMediaURL != nil && strings.TrimSpace(*in.AnswerMediaURL) != ""
 	switch {
-	case strings.TrimSpace(in.QuestionText) == "":
-		return invalid("question text is required")
+	case strings.TrimSpace(in.QuestionText) == "" && !hasMedia:
+		return invalid("question text or a media file is required")
 	case len(in.QuestionText) > 2000:
 		return invalid("question text must be at most 2000 characters")
-	case strings.TrimSpace(in.AnswerText) == "":
-		return invalid("answer text is required")
+	case strings.TrimSpace(in.AnswerText) == "" && !hasAnswerMedia:
+		return invalid("answer text or a media file is required")
 	case len(in.AnswerText) > 2000:
 		return invalid("answer text must be at most 2000 characters")
 	case in.ColumnIndex < 0 || in.ColumnIndex > 100:

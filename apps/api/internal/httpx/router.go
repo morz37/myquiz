@@ -14,6 +14,7 @@ import (
 	"myquiz/internal/auth"
 	"myquiz/internal/config"
 	"myquiz/internal/game"
+	"myquiz/internal/media"
 	"myquiz/internal/quizzes"
 	"myquiz/internal/rooms"
 	"myquiz/internal/storage"
@@ -50,6 +51,7 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 	usersStore := users.NewStore(pool)
 	quizStore := quizzes.NewStore(pool)
 	roomsStore := rooms.NewStore(pool)
+	mediaStore := media.NewStore(pool)
 	hub := game.NewHub(roomsStore, quizStore, log, cfg.AppEnv != "production")
 
 	var mediaStorage storage.Storage
@@ -74,11 +76,11 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 			log.Info("media storage: minio", "endpoint", cfg.MinioEndpoint, "bucket", cfg.MinioBucket)
 		}
 	}
-	uploadHandler := NewUploadHandler(mediaStorage)
+	uploadHandler := NewUploadHandler(mediaStorage, mediaStore)
 
 	usersSvc := users.NewService(usersStore, []byte(cfg.HostJWTSecret), auth.HostTokenTTL)
 	authHandler := NewAuthHandler(usersSvc, cfg.AppEnv == "production")
-	quizHandler := NewQuizHandler(quizzes.NewService(quizStore))
+	quizHandler := NewQuizHandler(quizzes.NewService(quizStore), mediaStore, mediaStorage)
 	roomsSvc := rooms.NewService(roomsStore, []byte(cfg.ParticipantJWTSecret), auth.ParticipantTokenTTL)
 	roomHandler := NewRoomHandler(roomsSvc, hub, mediaStorage, cfg.AppEnv == "production")
 	wsHandler := NewWSHandler(hub, roomsSvc)
@@ -141,10 +143,15 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 			r.Post("/rooms/{code}/close", roomHandler.Close)
 			r.Post("/rooms/{code}/stop", roomHandler.Stop)
 			r.Post("/rooms/{code}/resume", roomHandler.Resume)
+			r.Post("/rooms/{code}/late-accept", roomHandler.AcceptLate)
+			r.Post("/rooms/{code}/late-deny", roomHandler.DenyLate)
+			r.Post("/rooms/{code}/replay", roomHandler.Replay)
 			r.Post("/rooms/{code}/round", roomHandler.SetRound)
+			r.Post("/rooms/{code}/theme", roomHandler.SetTheme)
 			r.Post("/rooms/{code}/end", roomHandler.End)
 
-			r.Post("/uploads", uploadHandler.Image)
+			r.Post("/uploads", uploadHandler.Media)
+			r.Get("/storage", uploadHandler.Usage)
 		})
 	})
 

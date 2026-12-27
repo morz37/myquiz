@@ -102,7 +102,7 @@ export function Select({
         <div
           role="listbox"
           aria-label={ariaLabel}
-          className={`absolute top-full z-30 mt-1 max-h-64 min-w-full overflow-auto rounded-2xl border border-white/10 bg-[#0b0b12]/95 p-1 shadow-2xl backdrop-blur-xl ${
+          className={`panel absolute top-full z-30 mt-1 max-h-64 min-w-full overflow-auto rounded-2xl border border-white/10 p-1 shadow-2xl backdrop-blur-xl ${
             align === "right" ? "right-0" : "left-0"
           }`}
         >

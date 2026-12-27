@@ -6,6 +6,8 @@ import { useEffect, useState } from "react";
 import { ApiRequestError } from "@/lib/api";
 import { useLogout, useMe, useUpdateProfile } from "@/lib/auth";
 import { useCreateQuiz } from "@/lib/quizzes";
+import { formatBytes, useStorageUsage } from "@/lib/uploads";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 const inputClass =
   "mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-white outline-none focus:border-indigo-400/60";
@@ -41,6 +43,15 @@ export function HostShell({
   const [password, setPassword] = useState("");
   const [title, setTitle] = useState("");
 
+  const storage = useStorageUsage(menuOpen);
+
+  const usage = storage.data;
+  const usedPercent = usage
+    ? Math.min(100, Math.round((usage.used_bytes / Math.max(1, usage.limit_bytes)) * 100))
+    : 0;
+  const usedBarColor =
+    usedPercent >= 90 ? "bg-red-400" : usedPercent >= 75 ? "bg-amber-400" : "bg-indigo-400";
+
   useEffect(() => {
     if (!isLoading && !user) router.replace("/login");
   }, [isLoading, user, router]);
@@ -65,34 +76,67 @@ export function HostShell({
         <Link href="/dashboard" className="accent-text text-2xl font-extrabold tracking-tight">
           myquiz
         </Link>
-        <div className="relative">
-          <button
-            onClick={() => setMenuOpen((v) => !v)}
-            aria-label="Профиль"
-            className="accent-solid flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold text-white"
-          >
-            {initials(user.display_name)}
-          </button>
-          {menuOpen && (
-            <div className="absolute right-0 top-14 z-20 flex w-56 flex-col gap-1 rounded-3xl border border-white/10 bg-[#0a0a0f]/95 p-2 shadow-2xl backdrop-blur-xl">
-              <div className="px-2 py-1">
-                <p className="text-sm font-medium text-white/95">{user.display_name}</p>
-                <p className="text-xs text-white/50">{user.email}</p>
+        <div className="flex items-center gap-3">
+          <div className="relative">
+            <button
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="Профиль"
+              className="accent-solid flex h-11 w-11 items-center justify-center rounded-full text-sm font-bold text-white"
+            >
+              {initials(user.display_name)}
+            </button>
+            {menuOpen && (
+              <div className="panel absolute right-0 top-14 z-20 flex w-56 flex-col gap-1 rounded-3xl border border-white/10 p-2 shadow-2xl backdrop-blur-xl">
+                <div className="px-2 py-1">
+                  <p className="text-sm font-medium text-white/95">{user.display_name}</p>
+                  <p className="text-xs text-white/50">{user.email}</p>
+                </div>
+                <div className="mx-1 rounded-xl border border-white/10 bg-black/20 px-3 py-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-white/60">Хранилище</span>
+                    <span
+                      className={
+                        usedPercent >= 90
+                          ? "text-red-300"
+                          : usedPercent >= 75
+                            ? "text-amber-300"
+                            : "text-white/70"
+                      }
+                    >
+                      {usage
+                        ? `${formatBytes(usage.used_bytes)} из ${formatBytes(usage.limit_bytes)}`
+                        : storage.isLoading
+                          ? "…"
+                          : "недоступно"}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div className={`h-full rounded-full ${usedBarColor}`} style={{ width: `${usedPercent}%` }} />
+                  </div>
+                  <p className="mt-1 text-[11px] text-white/40">
+                    {usage
+                      ? `Осталось ${formatBytes(usage.remaining_bytes)} · ${usedPercent}% занято`
+                      : storage.isLoading
+                        ? "Загрузка…"
+                        : ""}
+                  </p>
+                </div>
+                <button
+                  onClick={openProfile}
+                  className="rounded-lg px-3 py-2 text-left text-sm text-white/85 hover:bg-white/5"
+                >
+                  Редактировать профиль
+                </button>
+                <button
+                  onClick={() => logout.mutate()}
+                  className="rounded-lg px-3 py-2 text-left text-sm text-red-300 hover:bg-red-500/10"
+                >
+                  Выйти
+                </button>
               </div>
-              <button
-                onClick={openProfile}
-                className="rounded-lg px-3 py-2 text-left text-sm text-white/85 hover:bg-white/5"
-              >
-                Редактировать профиль
-              </button>
-              <button
-                onClick={() => logout.mutate()}
-                className="rounded-lg px-3 py-2 text-left text-sm text-red-300 hover:bg-red-500/10"
-              >
-                Выйти
-              </button>
-            </div>
-          )}
+            )}
+          </div>
+          <ThemeToggle />
         </div>
       </header>
 
@@ -157,7 +201,7 @@ export function HostShell({
       </div>
 
       {profileOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div className="scrim fixed inset-0 z-50 flex items-center justify-center p-4">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -166,7 +210,7 @@ export function HostShell({
                 { onSuccess: () => setProfileOpen(false) },
               );
             }}
-            className="w-full max-w-md rounded-3xl border border-white/10 bg-[#0a0a0f]/95 p-6 shadow-2xl backdrop-blur-xl"
+            className="panel w-full max-w-md rounded-3xl border border-white/10 p-6 shadow-2xl backdrop-blur-xl"
           >
             <h2 className="text-lg font-semibold text-white/90">Профиль</h2>
             <label className="mt-4 block text-sm text-white/70">

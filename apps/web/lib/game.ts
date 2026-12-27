@@ -29,6 +29,8 @@ export type CurrentQuestion = {
   options: QuestionOption[];
   time_limit_s: number;
   deadline: number;
+  answer_time_limit_s: number;
+  answer_deadline: number;
   question_hidden: boolean;
   revealed: boolean;
   negative_on_wrong: boolean;
@@ -56,6 +58,7 @@ export type GameState = {
   status: string;
   quiz_title: string;
   show_scores: boolean;
+  theme: string;
   round_type: string;
   round_index: number;
   round_count: number;
@@ -68,6 +71,9 @@ export type GameState = {
   paused: boolean;
   buzz_open: boolean;
   buzzed: BuzzEntry[];
+  late_buzz: BuzzEntry | null;
+  late_denied: string[];
+  replay_tick: number;
   wrong_players: string[];
   attempt_log: AttemptEntry[];
   correct_options: number[];
@@ -166,13 +172,20 @@ export function useRoomControls(code: string) {
   const close = useMutation({ mutationFn: () => post("close"), onSuccess: invalidate });
   const stop = useMutation({ mutationFn: () => post("stop"), onSuccess: invalidate });
   const resume = useMutation({ mutationFn: () => post("resume"), onSuccess: invalidate });
+  const lateAccept = useMutation({ mutationFn: () => post("late-accept"), onSuccess: invalidate });
+  const lateDeny = useMutation({ mutationFn: () => post("late-deny"), onSuccess: invalidate });
+  const replay = useMutation({ mutationFn: () => post("replay"), onSuccess: invalidate });
   const setRound = useMutation({
     mutationFn: (index: number) => post("round", { index }),
     onSuccess: invalidate,
   });
+  const setTheme = useMutation({
+    mutationFn: (theme: string) => post("theme", { theme }),
+    onSuccess: invalidate,
+  });
   const end = useMutation({ mutationFn: () => post("end"), onSuccess: invalidate });
 
-  return { start, select, show, skip, reveal, correct, wrong, complete, close, stop, resume, setRound, end };
+  return { start, select, show, skip, reveal, correct, wrong, complete, close, stop, resume, lateAccept, lateDeny, replay, setRound, setTheme, end };
 }
 
 export function useCountdown(deadline?: number) {

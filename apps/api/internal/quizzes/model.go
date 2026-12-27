@@ -21,6 +21,14 @@ const (
 	RoundText   = "text"
 )
 
+// Media scopes for MediaURLs lookups.
+const (
+	MediaScopeQuestion = "question"
+	MediaScopeCategory = "category"
+	MediaScopeRound    = "round"
+	MediaScopeQuiz     = "quiz"
+)
+
 // Quiz is a host-owned quiz.
 type Quiz struct {
 	ID                string    `json:"id"`
@@ -28,6 +36,7 @@ type Quiz struct {
 	Title             string    `json:"title"`
 	Description       string    `json:"description"`
 	DefaultTimeLimitS int32     `json:"default_time_limit_s"`
+	AnswerTimeLimitS  int32     `json:"answer_time_limit_s"`
 	DefaultPoints     int32     `json:"default_points"`
 	ShowScores        bool      `json:"show_scores"`
 	CreatedAt         time.Time `json:"created_at"`
@@ -101,6 +110,7 @@ type QuizInput struct {
 	Title             string
 	Description       string
 	DefaultTimeLimitS int32
+	AnswerTimeLimitS  int32
 	DefaultPoints     int32
 	ShowScores        bool
 }

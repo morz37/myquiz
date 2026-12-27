@@ -58,6 +58,8 @@ type CurrentQuestion struct {
 	Options          []QuestionOption `json:"options"`
 	TimeLimitS       int32            `json:"time_limit_s"`
 	Deadline         int64            `json:"deadline"`
+	AnswerTimeLimitS int32            `json:"answer_time_limit_s"`
+	AnswerDeadline   int64            `json:"answer_deadline"`
 	QuestionHidden   bool             `json:"question_hidden"`
 	Revealed         bool             `json:"revealed"`
 	NegativeOnWrong  bool             `json:"negative_on_wrong"`
@@ -90,22 +92,28 @@ type AttemptEntry struct {
 
 // State is the full game state broadcast to all clients.
 type State struct {
-	Type           string            `json:"type"`
-	Status         string            `json:"status"`
-	QuizTitle      string            `json:"quiz_title"`
-	ShowScores     bool              `json:"show_scores"`
-	RoundType      string            `json:"round_type"`
-	RoundIndex     int               `json:"round_index"`
-	RoundCount     int               `json:"round_count"`
-	QuestionIndex  int               `json:"question_index"`
-	QuestionTotal  int               `json:"question_total"`
-	Board          []BoardRound      `json:"board"`
-	Current        *CurrentQuestion  `json:"current"`
-	Scores         []ScoreEntry      `json:"scores"`
-	Phase          string            `json:"phase"`
-	Paused         bool              `json:"paused"`
-	BuzzOpen       bool              `json:"buzz_open"`
-	Buzzed         []BuzzEntry       `json:"buzzed"`
+	Type          string           `json:"type"`
+	Status        string           `json:"status"`
+	QuizTitle     string           `json:"quiz_title"`
+	ShowScores    bool             `json:"show_scores"`
+	Theme         string           `json:"theme"`
+	RoundType     string           `json:"round_type"`
+	RoundIndex    int              `json:"round_index"`
+	RoundCount    int              `json:"round_count"`
+	QuestionIndex int              `json:"question_index"`
+	QuestionTotal int              `json:"question_total"`
+	Board         []BoardRound     `json:"board"`
+	Current       *CurrentQuestion `json:"current"`
+	Scores        []ScoreEntry     `json:"scores"`
+	Phase         string           `json:"phase"`
+	Paused        bool             `json:"paused"`
+	BuzzOpen      bool             `json:"buzz_open"`
+	Buzzed        []BuzzEntry      `json:"buzzed"`
+	// LateBuzz is the first press received after the question timer expired;
+	// the host decides whether that player may answer.
+	LateBuzz       *BuzzEntry        `json:"late_buzz"`
+	LateDenied     []string          `json:"late_denied"`
+	ReplayTick     int               `json:"replay_tick"`
 	WrongPlayers   []string          `json:"wrong_players"`
 	AttemptLog     []AttemptEntry    `json:"attempt_log"`
 	CorrectOptions []int             `json:"correct_options"`

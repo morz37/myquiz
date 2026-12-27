@@ -24,6 +24,16 @@ type RoomHandler struct {
 	secure  bool
 }
 
+// Participant avatars are small selfies with their own size cap.
+const maxAvatarBytes = 10 << 20 // 10 MiB
+
+var allowedAvatarTypes = map[string]string{
+	"image/png":  ".png",
+	"image/jpeg": ".jpg",
+	"image/webp": ".webp",
+	"image/gif":  ".gif",
+}
+
 // NewRoomHandler builds a rooms handler.
 func NewRoomHandler(svc *rooms.Service, hub *game.Hub, st storage.Storage, secure bool) *RoomHandler {
 	return &RoomHandler{svc: svc, hub: hub, storage: st, secure: secure}
@@ -41,8 +51,8 @@ func (h *RoomHandler) Avatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+4096)
-	if err := r.ParseMultipartForm(maxUploadBytes); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAvatarBytes+4096)
+	if err := r.ParseMultipartForm(maxAvatarBytes); err != nil {
 		Error(w, http.StatusUnprocessableEntity, "invalid_upload", "file is too large or malformed (max 10 MB)")
 		return
 	}
@@ -57,7 +67,7 @@ func (h *RoomHandler) Avatar(w http.ResponseWriter, r *http.Request) {
 	n, _ := io.ReadFull(file, head)
 	head = head[:n]
 	contentType := http.DetectContentType(head)
-	ext, ok := allowedImageTypes[contentType]
+	ext, ok := allowedAvatarTypes[contentType]
 	if !ok {
 		Error(w, http.StatusUnprocessableEntity, "unsupported_type", "only PNG, JPEG, WebP or GIF images are allowed")
 		return
@@ -163,6 +173,10 @@ type roomSelectRequest struct {
 
 type roomRoundRequest struct {
 	Index int `json:"index"`
+}
+
+type roomThemeRequest struct {
+	Theme string `json:"theme"`
 }
 
 // Start handles POST /api/v1/rooms/{code}/start (host).
@@ -312,6 +326,47 @@ func (h *RoomHandler) Resume(w http.ResponseWriter, r *http.Request) {
 	JSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// AcceptLate handles POST /api/v1/rooms/{code}/late-accept — let the player who
+// pressed after the timer answer the question (host).
+func (h *RoomHandler) AcceptLate(w http.ResponseWriter, r *http.Request) {
+	room, ok := h.ownedRoom(w, r)
+	if !ok {
+		return
+	}
+	if err := h.hub.AcceptLateBuzz(r.Context(), room); err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// DenyLate handles POST /api/v1/rooms/{code}/late-deny — dismiss the late press (host).
+func (h *RoomHandler) DenyLate(w http.ResponseWriter, r *http.Request) {
+	room, ok := h.ownedRoom(w, r)
+	if !ok {
+		return
+	}
+	if err := h.hub.DenyLateBuzz(r.Context(), room); err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// Replay handles POST /api/v1/rooms/{code}/replay — restart the question timer
+// and play the question media again (host).
+func (h *RoomHandler) Replay(w http.ResponseWriter, r *http.Request) {
+	room, ok := h.ownedRoom(w, r)
+	if !ok {
+		return
+	}
+	if err := h.hub.ReplayQuestion(r.Context(), room); err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 // SetRound handles POST /api/v1/rooms/{code}/round (host).
 func (h *RoomHandler) SetRound(w http.ResponseWriter, r *http.Request) {
 	room, ok := h.ownedRoom(w, r)
@@ -323,6 +378,27 @@ func (h *RoomHandler) SetRound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.hub.SetRound(r.Context(), room, req.Index); err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// SetTheme handles POST /api/v1/rooms/{code}/theme (host).
+func (h *RoomHandler) SetTheme(w http.ResponseWriter, r *http.Request) {
+	room, ok := h.ownedRoom(w, r)
+	if !ok {
+		return
+	}
+	var req roomThemeRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Theme != "" && req.Theme != "light" && req.Theme != "dark" {
+		Error(w, http.StatusUnprocessableEntity, "validation_error", "theme must be light or dark")
+		return
+	}
+	if err := h.hub.SetTheme(r.Context(), room, req.Theme); err != nil {
 		writeRoomError(w, err)
 		return
 	}

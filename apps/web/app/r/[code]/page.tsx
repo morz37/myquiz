@@ -6,6 +6,7 @@ import { Suspense, useCallback, useState } from "react";
 import { ApiRequestError } from "@/lib/api";
 import { type CurrentQuestion, type GameState, formatReaction, useGameSocket } from "@/lib/game";
 import { Countdown } from "@/components/countdown";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { useJoin, useParticipantMe, useRoomInfo, useUploadAvatar } from "@/lib/rooms";
 import { CameraCapture } from "./camera";
 
@@ -89,6 +90,9 @@ function Route() {
 
     return (
       <main className="flex flex-1 items-center justify-center p-6">
+        <div className="fixed right-4 top-4 z-40">
+          <ThemeToggle />
+        </div>
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -157,9 +161,21 @@ function Route() {
   const roundType = state?.round_type ?? "svoya";
   const myBuzz = state?.buzzed.find((b) => b.participant_id === myId);
   const otherBuzz = state?.buzzed[0];
+  const lateBuzz = state?.late_buzz ?? null;
+  const myLateBuzz = Boolean(lateBuzz && lateBuzz.participant_id === myId);
+  const latePending = Boolean(lateBuzz) && !myLateBuzz;
   const isWrong = state?.wrong_players.includes(myId) ?? false;
+  const isLateDenied = state?.late_denied.includes(myId) ?? false;
   const phase = state?.phase ?? "waiting";
-  const canBuzz = Boolean(state?.buzz_open) && !myBuzz && !isWrong;
+  // After the question timer runs out the buzz stays available: the press is
+  // sent to the host, who decides whether to accept the late answer.
+  const canBuzz =
+    !myBuzz &&
+    !isWrong &&
+    !myLateBuzz &&
+    !isLateDenied &&
+    !latePending &&
+    (Boolean(state?.buzz_open) || (phase === "playing" && Boolean(c) && !c?.revealed));
 
   let buttonLabel = "Ждите";
   let buttonClass = "bg-white/10 text-white/50";
@@ -169,6 +185,15 @@ function Route() {
   } else if (myBuzz) {
     buttonLabel = formatReaction(myBuzz.reaction_ms);
     buttonClass = "bg-orange-500 text-white";
+  } else if (myLateBuzz) {
+    buttonLabel = "Отправлено ведущему";
+    buttonClass = "bg-orange-500/30 text-orange-100";
+  } else if (isLateDenied) {
+    buttonLabel = "Ведущий не принял";
+    buttonClass = "bg-white/10 text-white/50";
+  } else if (latePending) {
+    buttonLabel = "Ведущий решает…";
+    buttonClass = "bg-white/10 text-white/60";
   } else if (canBuzz) {
     buttonLabel = "Ответить!";
     buttonClass = "bg-orange-500 text-white hover:bg-orange-400";
@@ -182,8 +207,12 @@ function Route() {
 
   return (
     <main className="flex min-h-dvh flex-col p-6">
+      {/* Theme toggle centered above the question */}
+      <div className="flex justify-center pt-1">
+        <ThemeToggle />
+      </div>
       {/* Top: question */}
-      <div className="pt-2 text-center">
+      <div className="pt-4 text-center">
         {!c ? (
           <p className="text-white/50">Ведущий выбирает вопрос…</p>
         ) : (
@@ -195,9 +224,10 @@ function Route() {
               <p className="accent-text mt-2 text-2xl font-bold">{c.category_title}</p>
             ) : (
               <>
-                <p className="mt-2 text-2xl font-semibold text-white/95">{c.question_text}</p>
-                {c.question_media_url && (
-                  <img src={c.question_media_url} alt="" className="mx-auto mt-3 max-h-64 rounded-2xl object-contain" />
+                {c.question_text ? (
+                  <p className="mt-2 text-2xl font-semibold text-white/95">{c.question_text}</p>
+                ) : (
+                  <p className="mt-2 text-sm text-white/40">Смотрите на общий экран</p>
                 )}
               </>
             )}
@@ -212,7 +242,7 @@ function Route() {
             type="button"
             disabled={!canBuzz}
             onClick={() => send({ type: "buzz" })}
-            className={`flex h-56 w-56 select-none flex-col items-center justify-center rounded-full text-2xl font-extrabold uppercase tracking-wide transition active:scale-95 disabled:cursor-default ${buttonClass}`}
+            className={`flex h-56 w-56 select-none flex-col items-center justify-center rounded-full text-xl font-extrabold uppercase tracking-wide transition active:scale-95 disabled:cursor-default ${buttonClass}`}
             style={canBuzz || myBuzz ? { boxShadow: "0 0 50px rgba(249,115,22,0.55)" } : undefined}
           >
             {buttonLabel}
@@ -224,6 +254,13 @@ function Route() {
           <p className="text-white/50">Ведущий выбирает вопрос…</p>
         )}
       </div>
+
+      {myBuzz && c && c.answer_deadline > 0 && (
+        <div className="mx-auto w-full max-w-sm pb-2">
+          <p className="mb-1 text-center text-sm font-semibold text-orange-300">Время на ответ</p>
+          <Countdown deadline={c.answer_deadline} totalMs={c.answer_time_limit_s * 1000} />
+        </div>
+      )}
 
       {c && c.deadline > 0 && !c.revealed && (
         <div className="mx-auto w-full max-w-sm pb-2">

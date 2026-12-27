@@ -6,6 +6,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useMe } from "@/lib/auth";
 import { useCreateRoom } from "@/lib/rooms";
 import { Select } from "@/components/select";
+import { useConfirm } from "@/components/confirm-dialog";
 import {
   type AnswerOption,
   type Category,
@@ -28,8 +29,18 @@ import {
   useUpdateQuiz,
   useUpdateRound,
 } from "@/lib/quizzes";
-import { useUploadImage } from "@/lib/uploads";
+import {
+  MEDIA_LIMITS,
+  MEDIA_LIMIT_LABEL,
+  mediaKindFromUrl,
+  mediaKindOf,
+  useUploadMedia,
+  validateMediaFile,
+} from "@/lib/uploads";
+import { MediaView } from "@/components/media";
+import { AudioEditorModal, type AudioFragment, type AudioTarget } from "./audio-editor";
 import { ImageCropModal } from "./image-crop";
+import { VideoEditorModal } from "./video-editor";
 
 const inputClass =
   "w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none focus:border-indigo-400/60";
@@ -92,6 +103,7 @@ type QuizSettingsPatch = {
   title?: string;
   description?: string;
   default_time_limit_s?: number;
+  answer_time_limit_s?: number;
   show_scores?: boolean;
 };
 
@@ -123,10 +135,52 @@ type QDraft = {
   columnIndex: number;
   question_text: string;
   answer_text: string;
-  question_media_url: string | null;
-  answer_media_url: string | null;
+  questionMedia: MediaSlot;
+  answerMedia: MediaSlot;
   options: AnswerOption[];
 };
+
+type MediaSlot = {
+  /** URL of the media already stored on the server. */
+  url: string | null;
+  /** Newly picked media, uploaded only when the question is saved. */
+  blob: Blob | null;
+  name: string;
+  /** Object URL preview for a freshly picked blob. */
+  preview: string | null;
+};
+
+const emptyMediaSlot = (): MediaSlot => ({ url: null, blob: null, name: "", preview: null });
+
+const mediaSlotFromUrl = (url: string | null): MediaSlot => ({
+  url,
+  blob: null,
+  name: "",
+  preview: null,
+});
+
+function mediaPreviewUrl(slot: MediaSlot): string | null {
+  return slot.preview ?? slot.url;
+}
+
+/** Label for a question without text but with an attached media file. */
+function questionLabel(questionText: string, mediaUrl: string | null): string {
+  if (questionText.trim()) return questionText;
+  const kind = mediaKindFromUrl(mediaUrl);
+  if (!mediaUrl) return "пусто";
+  if (kind === "audio") return "♪ музыка";
+  if (kind === "video") return "▣ видео";
+  return "◻ фото";
+}
+
+async function resolveMediaSlot(
+  upload: ReturnType<typeof useUploadMedia>,
+  slot: MediaSlot,
+): Promise<string | null> {
+  if (!slot.blob) return slot.url;
+  const uploaded = await upload.mutateAsync({ blob: slot.blob, name: slot.name || "media" });
+  return uploaded.url;
+}
 
 function toRoundInput(r: Round): RoundInput {
   return {
@@ -151,11 +205,13 @@ function Editor({ detail }: { detail: QuizDetail }) {
   const createRound = useCreateRound(detail.id);
   const reorderRounds = useReorderRounds(detail.id);
   const createRoom = useCreateRoom();
+  const confirmAction = useConfirm();
 
   const [tab, setTab] = useState<"settings" | "rounds">("rounds");
   const [title, setTitle] = useState(detail.title);
   const [description, setDescription] = useState(detail.description);
   const [timeLimit, setTimeLimit] = useState(detail.default_time_limit_s);
+  const [answerTime, setAnswerTime] = useState(detail.answer_time_limit_s);
   const [showScores, setShowScores] = useState(detail.show_scores);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -166,6 +222,7 @@ function Editor({ detail }: { detail: QuizDetail }) {
       title: patch.title ?? title,
       description: patch.description ?? description,
       default_time_limit_s: patch.default_time_limit_s ?? timeLimit,
+      answer_time_limit_s: patch.answer_time_limit_s ?? answerTime,
       default_points: detail.default_points,
       show_scores: patch.show_scores ?? showScores,
     });
@@ -239,8 +296,13 @@ function Editor({ detail }: { detail: QuizDetail }) {
             <div className="glass absolute right-0 top-12 z-30 flex w-48 flex-col gap-1 p-2">
               <button
                 type="button"
-                onClick={() => {
-                  if (confirm(`Удалить квиз «${detail.title}»?`)) {
+                onClick={async () => {
+                  const ok = await confirmAction({
+                    title: "Удалить квиз?",
+                    description: `«${detail.title}» будет удалён безвозвратно.`,
+                    confirmLabel: "Удалить квиз",
+                  });
+                  if (ok) {
                     deleteQuiz.mutate(detail.id, { onSuccess: () => router.push("/dashboard") });
                   }
                 }}
@@ -299,6 +361,19 @@ function Editor({ detail }: { detail: QuizDetail }) {
                 onBlur={() => persist({ default_time_limit_s: timeLimit })}
                 className={`w-24 ${smallInput}`}
               />
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="whitespace-nowrap text-sm text-white/70">Время на ответ (с)</span>
+              <input
+                type="number"
+                min={0}
+                max={600}
+                value={answerTime}
+                onChange={(e) => setAnswerTime(Number(e.target.value))}
+                onBlur={() => persist({ answer_time_limit_s: answerTime })}
+                className={`w-24 ${smallInput}`}
+              />
+              <span className="text-xs text-white/40">0 — без ограничения</span>
             </div>
             <span className="hidden h-8 w-px bg-white/10 sm:block" />
             <label className="flex items-center gap-2 text-sm text-white/80">
@@ -377,10 +452,11 @@ function RoundCard({
   const deleteRound = useDeleteRound(quizId);
   const createCategory = useCreateCategory(quizId);
   const reorderCategories = useReorderCategories(quizId);
+  const confirmAction = useConfirm();
 
   const [local, setLocal] = useState<RoundInput>(() => toRoundInput(round));
   const [showComment, setShowComment] = useState(round.host_comment.length > 0);
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
 
   const questionCount = round.categories.reduce((n, c) => n + c.questions.length, 0);
 
@@ -451,8 +527,13 @@ function RoundCard({
         </button>
         <button
           type="button"
-          onClick={() => {
-            if (confirm(`Удалить раунд «${round.title}»?`)) deleteRound.mutate(round.id);
+          onClick={async () => {
+            const ok = await confirmAction({
+              title: "Удалить раунд?",
+              description: `«${round.title}» и все его вопросы будут удалены.`,
+              confirmLabel: "Удалить раунд",
+            });
+            if (ok) deleteRound.mutate(round.id);
           }}
           className={btnDanger}
         >
@@ -636,8 +717,8 @@ function toQDraft(categoryId: string, q: Question): QDraft {
     columnIndex: q.column_index,
     question_text: q.question_text,
     answer_text: q.answer_text,
-    question_media_url: q.question_media_url,
-    answer_media_url: q.answer_media_url,
+    questionMedia: mediaSlotFromUrl(q.question_media_url),
+    answerMedia: mediaSlotFromUrl(q.answer_media_url),
     options: q.options ?? [],
   };
 }
@@ -664,6 +745,8 @@ function CategoryCard({
   const createQuestion = useCreateQuestion(quizId);
   const updateQuestion = useUpdateQuestion(quizId);
   const deleteQuestion = useDeleteQuestion(quizId);
+  const upload = useUploadMedia();
+  const confirmAction = useConfirm();
 
   const [catTitle, setCatTitle] = useState(category.title);
   const [draft, setDraft] = useState<QDraft | null>(null);
@@ -672,19 +755,19 @@ function CategoryCard({
     setDraft((d) => (d ? { ...d, ...patch } : d));
   }
 
-  function saveDraft() {
+  async function saveDraft() {
     if (!draft) return;
     const input = {
       column_index: draft.columnIndex,
       question_text: draft.question_text,
       answer_text: draft.answer_text,
-      question_media_url: draft.question_media_url,
-      answer_media_url: draft.answer_media_url,
+      question_media_url: await resolveMediaSlot(upload, draft.questionMedia),
+      answer_media_url: await resolveMediaSlot(upload, draft.answerMedia),
       options: [],
     };
-    const done = () => setDraft(null);
-    if (draft.id) updateQuestion.mutate({ id: draft.id, input }, { onSuccess: done });
-    else createQuestion.mutate({ categoryId: category.id, input }, { onSuccess: done });
+    if (draft.id) await updateQuestion.mutateAsync({ id: draft.id, input });
+    else await createQuestion.mutateAsync({ categoryId: category.id, input });
+    setDraft(null);
   }
 
   return (
@@ -705,8 +788,13 @@ function CategoryCard({
         </button>
         <button
           type="button"
-          onClick={() => {
-            if (confirm(`Удалить категорию «${category.title}»?`)) deleteCategory.mutate(category.id);
+          onClick={async () => {
+            const ok = await confirmAction({
+              title: "Удалить категорию?",
+              description: `«${category.title}» и её вопросы будут удалены.`,
+              confirmLabel: "Удалить категорию",
+            });
+            if (ok) deleteCategory.mutate(category.id);
           }}
           className={btnDanger}
         >
@@ -730,8 +818,8 @@ function CategoryCard({
                       columnIndex: col,
                       question_text: "",
                       answer_text: "",
-                      question_media_url: null,
-                      answer_media_url: null,
+                      questionMedia: emptyMediaSlot(),
+                      answerMedia: emptyMediaSlot(),
                       options: [],
                     })
               }
@@ -740,7 +828,9 @@ function CategoryCard({
               }`}
             >
               <span className="text-lg font-semibold text-white/90">{value}</span>
-              <span className="line-clamp-1 max-w-40 text-xs text-white/50">{q?.question_text || "пусто"}</span>
+              <span className="line-clamp-1 max-w-40 text-xs text-white/50">
+                {q ? questionLabel(q.question_text, q.question_media_url) : "пусто"}
+              </span>
             </button>
           );
         })}
@@ -755,8 +845,12 @@ function CategoryCard({
           onSave={saveDraft}
           onDelete={
             draft.id
-              ? () => {
-                  if (confirm("Удалить вопрос?")) {
+              ? async () => {
+                  const ok = await confirmAction({
+                    title: "Удалить вопрос?",
+                    confirmLabel: "Удалить вопрос",
+                  });
+                  if (ok) {
                     deleteQuestion.mutate(draft.id!);
                     setDraft(null);
                   }
@@ -782,6 +876,8 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
   const createQuestion = useCreateQuestion(quizId);
   const updateQuestion = useUpdateQuestion(quizId);
   const deleteQuestion = useDeleteQuestion(quizId);
+  const upload = useUploadMedia();
+  const confirmAction = useConfirm();
 
   const [draft, setDraft] = useState<QDraft | null>(null);
 
@@ -800,8 +896,8 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
       columnIndex: 0,
       question_text: "",
       answer_text: "",
-      question_media_url: null,
-      answer_media_url: null,
+      questionMedia: emptyMediaSlot(),
+      answerMedia: emptyMediaSlot(),
       options:
         round.type === "choice"
           ? [
@@ -812,19 +908,19 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
     };
   }
 
-  function saveDraft() {
+  async function saveDraft() {
     if (!draft) return;
     const input = {
       column_index: 0,
       question_text: draft.question_text,
       answer_text: draft.answer_text,
-      question_media_url: draft.question_media_url,
+      question_media_url: await resolveMediaSlot(upload, draft.questionMedia),
       answer_media_url: null,
       options: round.type === "choice" ? draft.options : [],
     };
-    const done = () => setDraft(null);
-    if (draft.id) updateQuestion.mutate({ id: draft.id, input }, { onSuccess: done });
-    else createQuestion.mutate({ categoryId: category!.id, input }, { onSuccess: done });
+    if (draft.id) await updateQuestion.mutateAsync({ id: draft.id, input });
+    else await createQuestion.mutateAsync({ categoryId: category!.id, input });
+    setDraft(null);
   }
 
   return (
@@ -832,7 +928,7 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
       {category.questions.map((q) => (
         <div key={q.id} className="flex items-start justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
           <div>
-            <p className="font-medium text-white/95">{q.question_text}</p>
+            <p className="font-medium text-white/95">{questionLabel(q.question_text, q.question_media_url)}</p>
             {round.type === "choice" ? (
               <ul className="mt-1 flex flex-col gap-0.5 text-sm">
                 {q.options.map((o, i) => (
@@ -845,7 +941,13 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
             ) : (
               <p className="mt-1 text-sm text-emerald-300">Ответ: {q.answer_text}</p>
             )}
-            {q.question_media_url && <img src={q.question_media_url} alt="" className="mt-2 h-16 rounded-lg object-contain" />}
+            {q.question_media_url && (
+              <MediaView
+                url={q.question_media_url}
+                className="mt-2 w-fit"
+                imgClassName="h-16 rounded-lg object-contain"
+              />
+            )}
           </div>
           <div className="flex shrink-0 gap-1">
             <button type="button" onClick={() => setDraft(toQDraft(category.id, q))} className={btn}>
@@ -853,8 +955,12 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (confirm("Удалить вопрос?")) deleteQuestion.mutate(q.id);
+              onClick={async () => {
+                const ok = await confirmAction({
+                  title: "Удалить вопрос?",
+                  confirmLabel: "Удалить вопрос",
+                });
+                if (ok) deleteQuestion.mutate(q.id);
               }}
               className={btnDanger}
             >
@@ -873,8 +979,12 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
           onSave={saveDraft}
           onDelete={
             draft.id
-              ? () => {
-                  if (confirm("Удалить вопрос?")) {
+              ? async () => {
+                  const ok = await confirmAction({
+                    title: "Удалить вопрос?",
+                    confirmLabel: "Удалить вопрос",
+                  });
+                  if (ok) {
                     deleteQuestion.mutate(draft.id!);
                     setDraft(null);
                   }
@@ -900,6 +1010,103 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
 
 // ---- Shared question editor ----
 
+type MediaTarget = "question" | "answer";
+
+const mediaHint = "Перетащите сюда фото, видео или музыку — или нажмите «Добавить файл». Файлы автоматически сжимаются перед сохранением";
+
+/** Drop zone + preview + actions for one media slot of a question. */
+function MediaZone({
+  slot,
+  emptyHint,
+  onPick,
+  onDropFile,
+  onClear,
+}: {
+  slot: MediaSlot;
+  emptyHint: string;
+  onPick: () => void;
+  onDropFile: (file: File) => void;
+  onClear: () => void;
+}) {
+  const [over, setOver] = useState(false);
+  const preview = mediaPreviewUrl(slot);
+  const confirmAction = useConfirm();
+
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+        setOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setOver(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) onDropFile(file);
+      }}
+      onClick={preview ? undefined : onPick}
+      className={`mt-2 rounded-xl border p-2 transition ${
+        over
+          ? "border-indigo-400/80 bg-indigo-500/10"
+          : preview
+            ? "border-white/10 bg-black/20"
+            : "cursor-pointer border-dashed border-white/15 bg-black/20 hover:border-indigo-400/40"
+      }`}
+    >
+      {preview ? (
+        <>
+          <MediaView
+            url={preview}
+            className="max-h-40 overflow-hidden"
+            imgClassName="max-h-40 rounded-lg object-contain"
+          />
+          <div className="mt-1 flex items-center gap-2 text-xs text-white/50">
+            <span className="min-w-0 flex-1 truncate">{slot.name || "файл"}</span>
+            {slot.blob && (
+              <span className="shrink-0 rounded-full border border-amber-400/30 bg-amber-400/15 px-2 py-0.5 text-amber-200">
+                загрузится при сохранении
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onPick();
+              }}
+              className="shrink-0 text-indigo-300 hover:underline"
+            >
+              Заменить
+            </button>
+            <button
+              type="button"
+              onClick={async (e) => {
+                e.stopPropagation();
+                const ok = await confirmAction({
+                  title: "Удалить файл?",
+                  description: "Файл будет удалён из вопроса.",
+                  confirmLabel: "Удалить",
+                });
+                if (ok) onClear();
+              }}
+              className="shrink-0 text-red-300 hover:underline"
+            >
+              Удалить
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="py-2 text-center text-xs text-white/40">{emptyHint}</p>
+      )}
+    </div>
+  );
+}
+
 function QuestionPanel({
   roundType,
   header,
@@ -915,39 +1122,94 @@ function QuestionPanel({
   header: string;
   draft: QDraft;
   onChange: (patch: Partial<QDraft>) => void;
-  onSave: () => void;
+  onSave: () => Promise<void>;
   onDelete?: () => void;
   onClose: () => void;
   saving: boolean;
   error: string | null;
 }) {
-  const upload = useUploadImage();
-  const [cropSrc, setCropSrc] = useState<string | null>(null);
-  const cropTarget = useRef<"question" | "answer">("question");
+  const [crop, setCrop] = useState<{ src: string; target: MediaTarget } | null>(null);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pickTarget = useRef<MediaTarget>("question");
 
-  function pickFile(target: "question" | "answer") {
-    cropTarget.current = target;
+  const savingNow = saving || busy;
+
+  function setSlot(target: MediaTarget, slot: MediaSlot) {
+    onChange(target === "question" ? { questionMedia: slot } : { answerMedia: slot });
+  }
+
+  function pickFile(target: MediaTarget) {
+    pickTarget.current = target;
     fileInputRef.current?.click();
+  }
+
+  function handleFile(file: File, target: MediaTarget) {
+    const invalid = validateMediaFile(file);
+    if (invalid) {
+      setLocalError(invalid);
+      return;
+    }
+    setLocalError(null);
+    const kind = mediaKindOf(file);
+    if (kind === "image") {
+      setCrop({ src: URL.createObjectURL(file), target });
+      return;
+    }
+    if (kind === "video") {
+      setVideoFile(file);
+      return;
+    }
+    if (kind === "audio") {
+      setAudioFile(file);
+      return;
+    }
+    setSlot(target, { url: null, blob: file, name: file.name, preview: URL.createObjectURL(file) });
   }
 
   function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => setCropSrc(reader.result as string);
-    reader.readAsDataURL(file);
+    if (file) handleFile(file, pickTarget.current);
   }
 
-  async function applyCrop(blob: Blob) {
-    setCropSrc(null);
-    try {
-      const url = await upload.mutateAsync(blob);
-      onChange(cropTarget.current === "question" ? { question_media_url: url } : { answer_media_url: url });
-    } catch {
-      /* surfaced via upload.error */
+  function applyCrop(blob: Blob, ext: string) {
+    const target: MediaTarget = crop?.target ?? "question";
+    setCrop(null);
+    setLocalError(null);
+    setSlot(target, {
+      url: null,
+      blob,
+      name: `${target === "answer" ? "answer" : "question"}.${ext}`,
+      preview: URL.createObjectURL(blob),
+    });
+  }
+
+  function applyVideo(target: MediaTarget, blob: Blob, ext: string) {
+    if (blob.size > MEDIA_LIMITS.video) {
+      setLocalError(`Видео не удалось уместить в ${MEDIA_LIMIT_LABEL.video}. Сократите клип.`);
+      return;
     }
+    setLocalError(null);
+    setSlot(target, {
+      url: null,
+      blob,
+      name: `video.${ext}`,
+      preview: URL.createObjectURL(blob),
+    });
+  }
+
+  function applyAudioFragment(target: AudioTarget, fragment: AudioFragment) {
+    setLocalError(null);
+    setSlot(target, {
+      url: null,
+      blob: fragment.blob,
+      name: fragment.name,
+      preview: URL.createObjectURL(fragment.blob),
+    });
   }
 
   function setOptionText(i: number, text: string) {
@@ -965,10 +1227,41 @@ function QuestionPanel({
     onChange({ options });
   }
 
+  async function handleSave() {
+    const hasQuestionMedia = Boolean(draft.questionMedia.blob ?? draft.questionMedia.url);
+    const hasAnswerMedia = Boolean(draft.answerMedia.blob ?? draft.answerMedia.url);
+    if (!draft.question_text.trim() && !hasQuestionMedia) {
+      setLocalError("Добавьте текст вопроса или файл — что-то одно обязательно.");
+      return;
+    }
+    if (roundType === "svoya" && !draft.answer_text.trim() && !hasAnswerMedia) {
+      setLocalError("Добавьте текст ответа или файл — что-то одно обязательно.");
+      return;
+    }
+    setBusy(true);
+    setLocalError(null);
+    try {
+      await onSave();
+    } catch (e) {
+      setLocalError(e instanceof Error ? e.message : "Не удалось сохранить вопрос");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <div className="mt-3 rounded-xl border border-indigo-400/30 bg-black/30 p-4">
+    <div
+      className="mt-3 rounded-xl border border-indigo-400/30 bg-black/30 p-4"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const file = e.dataTransfer.files?.[0];
+        if (file) handleFile(file, "question");
+      }}
+    >
       <div className="flex items-center gap-3">
         <span className="text-sm text-white/70">{header}</span>
+        <span className="hidden text-xs text-white/35 sm:inline">файлы можно перетаскивать прямо сюда</span>
         {onDelete && (
           <button type="button" onClick={onDelete} className={`${btnDanger} ml-auto`}>
             Удалить
@@ -983,22 +1276,16 @@ function QuestionPanel({
             value={draft.question_text}
             onChange={(e) => onChange({ question_text: e.target.value })}
             rows={5}
-            placeholder="Текст вопроса"
+            placeholder="Текст вопроса (необязательно, если добавлен файл)"
             className={`mt-1 ${inputClass}`}
           />
-          {draft.question_media_url && (
-            <img src={draft.question_media_url} alt="" className="mt-2 h-24 rounded-lg object-contain" />
-          )}
-          <div className="mt-2 flex gap-2">
-            <button type="button" onClick={() => pickFile("question")} className={btn}>
-              Добавить файл
-            </button>
-            {draft.question_media_url && (
-              <button type="button" onClick={() => onChange({ question_media_url: null })} className={btnDanger}>
-                Убрать
-              </button>
-            )}
-          </div>
+          <MediaZone
+            slot={draft.questionMedia}
+            emptyHint={mediaHint}
+            onPick={() => pickFile("question")}
+            onDropFile={(file) => handleFile(file, "question")}
+            onClear={() => setSlot("question", emptyMediaSlot())}
+          />
         </div>
 
         <div>
@@ -1038,45 +1325,72 @@ function QuestionPanel({
                 value={draft.answer_text}
                 onChange={(e) => onChange({ answer_text: e.target.value })}
                 rows={5}
-                placeholder={roundType === "text" ? "Правильный ответ" : "Текст ответа"}
+                placeholder={
+                  roundType === "text"
+                    ? "Правильный ответ"
+                    : roundType === "svoya"
+                      ? "Текст ответа (необязательно, если добавлен файл)"
+                      : "Текст ответа"
+                }
                 className={`mt-1 ${inputClass}`}
               />
               {roundType === "svoya" && (
-                <>
-                  {draft.answer_media_url && (
-                    <img src={draft.answer_media_url} alt="" className="mt-2 h-24 rounded-lg object-contain" />
-                  )}
-                  <div className="mt-2 flex gap-2">
-                    <button type="button" onClick={() => pickFile("answer")} className={btn}>
-                      Добавить файл
-                    </button>
-                    {draft.answer_media_url && (
-                      <button type="button" onClick={() => onChange({ answer_media_url: null })} className={btnDanger}>
-                        Убрать
-                      </button>
-                    )}
-                  </div>
-                </>
+                <MediaZone
+                  slot={draft.answerMedia}
+                  emptyHint={`Файл ответа: перетащите фото, видео или музыку сюда — или нажмите «Добавить файл»`}
+                  onPick={() => pickFile("answer")}
+                  onDropFile={(file) => handleFile(file, "answer")}
+                  onClear={() => setSlot("answer", emptyMediaSlot())}
+                />
               )}
             </>
           )}
         </div>
       </div>
 
-      {upload.error && <p className="mt-2 text-sm text-red-400">{(upload.error as Error).message}</p>}
+      {localError && <p className="mt-2 text-sm text-red-400">{localError}</p>}
       {error && <p className="mt-2 text-sm text-red-400">{error}</p>}
 
       <div className="mt-3 flex gap-2">
-        <button type="button" onClick={onSave} disabled={saving} className="accent-solid rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
-          Сохранить вопрос
+        <button
+          type="button"
+          onClick={() => void handleSave()}
+          disabled={savingNow}
+          className="accent-solid rounded-xl px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+        >
+          {busy ? "Загрузка медиа…" : saving ? "Сохранение…" : "Сохранить вопрос"}
         </button>
         <button type="button" onClick={onClose} className={btn}>
           Закрыть
         </button>
       </div>
 
-      <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={onFile} />
-      {cropSrc && <ImageCropModal src={cropSrc} onCancel={() => setCropSrc(null)} onDone={applyCrop} />}
+      <input ref={fileInputRef} type="file" accept="image/*,video/*,audio/*" className="hidden" onChange={onFile} />
+      {crop && (
+        <ImageCropModal
+          src={crop.src}
+          maxBytes={MEDIA_LIMITS.image}
+          onCancel={() => setCrop(null)}
+          onDone={applyCrop}
+        />
+      )}
+      {videoFile && (
+        <VideoEditorModal
+          file={videoFile}
+          maxBytes={MEDIA_LIMITS.video}
+          allowAnswer={roundType === "svoya"}
+          onApply={applyVideo}
+          onClose={() => setVideoFile(null)}
+        />
+      )}
+      {audioFile && (
+        <AudioEditorModal
+          file={audioFile}
+          allowAnswer={roundType === "svoya"}
+          onApply={applyAudioFragment}
+          onClose={() => setAudioFile(null)}
+        />
+      )}
     </div>
   );
 }

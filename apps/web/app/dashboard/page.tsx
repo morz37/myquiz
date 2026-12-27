@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { HostShell } from "@/components/host-shell";
 import { Select } from "@/components/select";
+import { useConfirm } from "@/components/confirm-dialog";
 import { useCreateRoom } from "@/lib/rooms";
 import { useDeleteQuiz, useQuizzes } from "@/lib/quizzes";
 
@@ -15,6 +16,7 @@ export default function DashboardPage() {
   const quizzes = useQuizzes();
   const createRoom = useCreateRoom();
   const deleteQuiz = useDeleteQuiz();
+  const confirmAction = useConfirm();
 
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortOrder>("new");
@@ -89,11 +91,16 @@ export default function DashboardPage() {
                   href={`/quizzes/${quiz.id}`}
                   className="rounded-xl border border-white/15 px-3 py-2 text-sm text-white/85 transition hover:bg-white/5"
                 >
-                  Открыть
+                  Редактировать
                 </Link>
                 <button
-                  onClick={() => {
-                    if (confirm(`Удалить квиз «${quiz.title}»?`)) deleteQuiz.mutate(quiz.id);
+                  onClick={async () => {
+                    const ok = await confirmAction({
+                      title: "Удалить квиз?",
+                      description: `«${quiz.title}» будет удалён безвозвратно.`,
+                      confirmLabel: "Удалить квиз",
+                    });
+                    if (ok) deleteQuiz.mutate(quiz.id);
                   }}
                   className="rounded-xl border border-red-400/30 px-3 py-2 text-sm text-red-300 transition hover:bg-red-500/10"
                 >

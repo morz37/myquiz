@@ -9,6 +9,7 @@ export type Quiz = {
   title: string;
   description: string;
   default_time_limit_s: number;
+  answer_time_limit_s: number;
   default_points: number;
   show_scores: boolean;
   created_at: string;
@@ -64,6 +65,7 @@ export type QuizInput = {
   title: string;
   description?: string;
   default_time_limit_s: number;
+  answer_time_limit_s?: number;
   default_points: number;
   show_scores?: boolean;
 };

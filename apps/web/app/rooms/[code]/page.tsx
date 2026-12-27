@@ -6,6 +6,8 @@ import { Fragment, Suspense, useCallback, useEffect, useState, useSyncExternalSt
 import QRCode from "react-qr-code";
 import { useMe } from "@/lib/auth";
 import { type GameState, formatReaction, useGameSocket, useRoomControls } from "@/lib/game";
+import { MediaView } from "@/components/media";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 const subscribeOrigin = () => () => {};
 
@@ -77,6 +79,7 @@ function Route() {
           ← К списку квизов
         </Link>
         <div className="flex items-center gap-3">
+          <ThemeToggle onChange={(t) => controls.setTheme.mutate(t)} />
           <a
             href={`/rooms/${code}/screen`}
             target="_blank"
@@ -206,24 +209,56 @@ function Route() {
 
               {!c.question_hidden && (
                 <div>
-                  <p className="text-2xl font-semibold text-white/95">{c.question_text}</p>
+                  {c.question_text && <p className="text-2xl font-semibold text-white/95">{c.question_text}</p>}
                   {c.question_media_url && (
-                    <img src={c.question_media_url} alt="" className="mt-3 max-h-72 rounded-2xl object-contain" />
+                    <MediaView
+                      url={c.question_media_url}
+                      className="mt-3 w-full max-w-xl"
+                      imgClassName="mt-3 max-h-72 rounded-2xl object-contain"
+                    />
                   )}
                 </div>
               )}
 
-              {roundType !== "choice" && c.answer_text && (
+              {roundType !== "choice" && (c.answer_text || c.answer_media_url) && (
                 <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/5 px-4 py-3">
                   <p className="text-xs text-emerald-200/70">Правильный ответ (для ведущего)</p>
-                  <p className="text-lg font-semibold text-emerald-100">{c.answer_text}</p>
+                  {c.answer_text && <p className="text-lg font-semibold text-emerald-100">{c.answer_text}</p>}
+                  {c.answer_media_url && !c.answer_text && (
+                    <p className="text-sm text-emerald-200/70">
+                      Файл ответа воспроизведётся на общем экране при показе ответа.
+                    </p>
+                  )}
                 </div>
               )}
 
-              {c.revealed && (
-                <div className="rounded-2xl border border-emerald-400/40 bg-emerald-500/10 p-4">
-                  <p className="text-sm text-emerald-200/80">Ответ</p>
-                  <p className="text-xl font-semibold text-emerald-100">{c.answer_text}</p>
+              {state.late_buzz && (
+                <div className="rounded-2xl border border-orange-400/50 bg-orange-500/10 p-4">
+                  <p className="font-semibold text-orange-100">Запрос после таймера</p>
+                  <p className="mt-1 text-sm text-orange-200/90">
+                    {state.late_buzz.nickname} нажал(а) после окончания времени · реакция{" "}
+                    {formatReaction(state.late_buzz.reaction_ms)}. Принять ответ?
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      onClick={() => controls.lateAccept.mutate()}
+                      className="rounded-2xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-400"
+                    >
+                      Принять ответ
+                    </button>
+                    <button
+                      onClick={() => controls.lateDeny.mutate()}
+                      className="rounded-2xl border border-white/15 px-4 py-2 text-sm font-semibold text-white/85 hover:bg-white/5"
+                    >
+                      Не принимать
+                    </button>
+                    <button
+                      onClick={() => controls.replay.mutate()}
+                      className="rounded-2xl border border-indigo-400/40 bg-indigo-500/10 px-4 py-2 text-sm font-semibold text-indigo-100 hover:bg-indigo-500/20"
+                    >
+                      Воспроизвести вопрос ещё раз
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -311,6 +346,9 @@ function Route() {
                         <span className="self-center text-sm text-white/50">
                           {state.paused ? "пауза" : "ждём нажатий…"}
                         </span>
+                        <button onClick={() => controls.replay.mutate()} className="rounded-2xl border border-indigo-400/40 bg-indigo-500/10 px-5 py-3 font-semibold text-indigo-100 hover:bg-indigo-500/20">
+                          Повторить вопрос
+                        </button>
                         <button onClick={() => controls.skip.mutate()} className="rounded-2xl border border-white/15 px-5 py-3 font-semibold text-white/85 hover:bg-white/5">
                           Пропустить
                         </button>

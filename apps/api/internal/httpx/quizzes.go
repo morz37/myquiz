@@ -1,29 +1,37 @@
 package httpx
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
+	"myquiz/internal/media"
 	"myquiz/internal/quizzes"
+	"myquiz/internal/storage"
 	"myquiz/internal/users"
 )
 
 // QuizHandler exposes quiz authoring endpoints for authenticated hosts.
 type QuizHandler struct {
-	svc *quizzes.Service
+	svc   *quizzes.Service
+	media *media.Store
+	store storage.Storage
 }
 
-// NewQuizHandler builds a quiz handler.
-func NewQuizHandler(svc *quizzes.Service) *QuizHandler {
-	return &QuizHandler{svc: svc}
+// NewQuizHandler builds a quiz handler. The media store and storage are used to
+// release files that are no longer referenced by any question.
+func NewQuizHandler(svc *quizzes.Service, mediaStore *media.Store, st storage.Storage) *QuizHandler {
+	return &QuizHandler{svc: svc, media: mediaStore, store: st}
 }
 
 type quizRequest struct {
 	Title             string `json:"title"`
 	Description       string `json:"description"`
 	DefaultTimeLimitS int32  `json:"default_time_limit_s"`
+	AnswerTimeLimitS  int32  `json:"answer_time_limit_s"`
 	DefaultPoints     int32  `json:"default_points"`
 	ShowScores        bool   `json:"show_scores"`
 }
@@ -70,6 +78,7 @@ func (q quizRequest) toInput() quizzes.QuizInput {
 		Title:             q.Title,
 		Description:       q.Description,
 		DefaultTimeLimitS: q.DefaultTimeLimitS,
+		AnswerTimeLimitS:  q.AnswerTimeLimitS,
 		DefaultPoints:     q.DefaultPoints,
 		ShowScores:        q.ShowScores,
 	}
@@ -182,10 +191,12 @@ func (h *QuizHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	urls := h.mediaURLs(r.Context(), quizzes.MediaScopeQuiz, quizID)
 	if err := h.svc.Delete(r.Context(), owner.ID, quizID); err != nil {
 		writeQuizError(w, err)
 		return
 	}
+	h.cleanupMedia(r.Context(), owner.ID, urls, nil)
 	JSON(w, http.StatusNoContent, nil)
 }
 
@@ -231,10 +242,13 @@ func (h *QuizHandler) DeleteRound(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.svc.DeleteRound(r.Context(), owner.ID, quizID, chi.URLParam(r, "roundID")); err != nil {
+	roundID := chi.URLParam(r, "roundID")
+	urls := h.mediaURLs(r.Context(), quizzes.MediaScopeRound, roundID)
+	if err := h.svc.DeleteRound(r.Context(), owner.ID, quizID, roundID); err != nil {
 		writeQuizError(w, err)
 		return
 	}
+	h.cleanupMedia(r.Context(), owner.ID, urls, nil)
 	JSON(w, http.StatusNoContent, nil)
 }
 
@@ -297,10 +311,13 @@ func (h *QuizHandler) DeleteCategory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.svc.DeleteCategory(r.Context(), owner.ID, quizID, chi.URLParam(r, "categoryID")); err != nil {
+	categoryID := chi.URLParam(r, "categoryID")
+	urls := h.mediaURLs(r.Context(), quizzes.MediaScopeCategory, categoryID)
+	if err := h.svc.DeleteCategory(r.Context(), owner.ID, quizID, categoryID); err != nil {
 		writeQuizError(w, err)
 		return
 	}
+	h.cleanupMedia(r.Context(), owner.ID, urls, nil)
 	JSON(w, http.StatusNoContent, nil)
 }
 
@@ -345,15 +362,25 @@ func (h *QuizHandler) UpdateQuestion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	questionID := chi.URLParam(r, "questionID")
 	var req questionRequest
 	if !decode(w, r, &req) {
 		return
 	}
-	question, err := h.svc.UpdateQuestion(r.Context(), owner.ID, quizID, chi.URLParam(r, "questionID"), req.toInput())
+	oldURLs := h.mediaURLs(r.Context(), quizzes.MediaScopeQuestion, questionID)
+	question, err := h.svc.UpdateQuestion(r.Context(), owner.ID, quizID, questionID, req.toInput())
 	if err != nil {
 		writeQuizError(w, err)
 		return
 	}
+	keep := []string{}
+	if question.QuestionMediaURL != nil {
+		keep = append(keep, *question.QuestionMediaURL)
+	}
+	if question.AnswerMediaURL != nil {
+		keep = append(keep, *question.AnswerMediaURL)
+	}
+	h.cleanupMedia(r.Context(), owner.ID, oldURLs, keep)
 	JSON(w, http.StatusOK, question)
 }
 
@@ -363,11 +390,61 @@ func (h *QuizHandler) DeleteQuestion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.svc.DeleteQuestion(r.Context(), owner.ID, quizID, chi.URLParam(r, "questionID")); err != nil {
+	questionID := chi.URLParam(r, "questionID")
+	urls := h.mediaURLs(r.Context(), quizzes.MediaScopeQuestion, questionID)
+	if err := h.svc.DeleteQuestion(r.Context(), owner.ID, quizID, questionID); err != nil {
 		writeQuizError(w, err)
 		return
 	}
+	h.cleanupMedia(r.Context(), owner.ID, urls, nil)
 	JSON(w, http.StatusNoContent, nil)
+}
+
+// mediaURLs collects media URLs for a resource; failures are non-fatal and only
+// logged, since they must not block the main operation.
+func (h *QuizHandler) mediaURLs(ctx context.Context, scope, id string) []string {
+	if h.media == nil {
+		return nil
+	}
+	urls, err := h.svc.MediaURLs(ctx, scope, id)
+	if err != nil {
+		slog.Default().Warn("could not load media urls", "scope", scope, "id", id, "err", err)
+		return nil
+	}
+	return urls
+}
+
+// cleanupMedia removes the owner's media objects among urls that are not in keep.
+func (h *QuizHandler) cleanupMedia(ctx context.Context, ownerID string, urls, keep []string) {
+	if h.media == nil || h.store == nil || len(urls) == 0 {
+		return
+	}
+	kept := make(map[string]bool, len(keep))
+	for _, u := range keep {
+		kept[u] = true
+	}
+	removed := make([]string, 0, len(urls))
+	for _, u := range urls {
+		if !kept[u] {
+			removed = append(removed, u)
+		}
+	}
+	if len(removed) == 0 {
+		return
+	}
+	objects, err := h.media.ListByURLs(ctx, ownerID, removed)
+	if err != nil {
+		slog.Default().Warn("could not load media objects for cleanup", "owner", ownerID, "err", err)
+		return
+	}
+	for _, o := range objects {
+		if err := h.store.Delete(ctx, o.Key); err != nil {
+			slog.Default().Warn("could not delete media object", "key", o.Key, "err", err)
+		}
+		if err := h.media.DeleteByURL(ctx, ownerID, o.URL); err != nil {
+			slog.Default().Warn("could not delete media record", "url", o.URL, "err", err)
+		}
+	}
 }
 
 func (h *QuizHandler) ownerAndQuiz(w http.ResponseWriter, r *http.Request) (users.User, string, bool) {
