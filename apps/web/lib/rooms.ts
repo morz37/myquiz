@@ -38,6 +38,31 @@ export type HostRoom = {
   participants: Participant[];
 };
 
+export type HostRoomSummary = {
+  id: string;
+  code: string;
+  quiz_title: string;
+  status: string;
+  created_at: string;
+  participant_count: number;
+};
+
+export function useHostRooms() {
+  return useQuery({
+    queryKey: ["hostRooms"],
+    queryFn: async () =>
+      (await api.get<{ rooms: HostRoomSummary[] }>("/api/v1/rooms")).rooms,
+  });
+}
+
+export function useDeleteAllRooms() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.del<{ deleted: number }>("/api/v1/rooms"),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["hostRooms"] }),
+  });
+}
+
 export function useCreateRoom() {
   return useMutation({
     mutationFn: (quizId: string) =>

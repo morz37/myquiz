@@ -84,6 +84,19 @@ func (s *Service) ByID(ctx context.Context, id string) (User, error) {
 	return s.store.GetUserByID(ctx, id)
 }
 
+// UpdateProfile updates a host's display name and (optionally) password.
+func (s *Service) UpdateProfile(ctx context.Context, userID, displayName, newPassword string) (User, error) {
+	var hashPtr *string
+	if newPassword != "" {
+		hash, err := auth.HashPassword(newPassword)
+		if err != nil {
+			return User{}, fmt.Errorf("hash password: %w", err)
+		}
+		hashPtr = &hash
+	}
+	return s.store.UpdateProfile(ctx, userID, strings.TrimSpace(displayName), hashPtr)
+}
+
 func (s *Service) issue(userID string) (string, error) {
 	return auth.IssueHostToken(userID, s.secret, s.tokenTTL)
 }

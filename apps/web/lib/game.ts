@@ -77,8 +77,14 @@ export type GameState = {
 };
 
 function wsBase(): string {
-  const origin = process.env.NEXT_PUBLIC_API_ORIGIN ?? "http://localhost:8080";
-  return origin.replace(/^http/, "ws");
+  const env = process.env.NEXT_PUBLIC_API_ORIGIN;
+  if (env) return env.replace(/^http/, "ws");
+  if (typeof window !== "undefined") {
+    const proto = window.location.protocol === "https:" ? "wss" : "ws";
+    // connect WS to the API on the same host the page was opened from (localhost or LAN IP)
+    return `${proto}://${window.location.hostname}:8080`;
+  }
+  return "ws://localhost:8080";
 }
 
 // formatReaction renders milliseconds as seconds.milliseconds (e.g. 609 -> "0.609 с").
@@ -157,6 +163,7 @@ export function useRoomControls(code: string) {
   const correct = useMutation({ mutationFn: () => post("correct"), onSuccess: invalidate });
   const wrong = useMutation({ mutationFn: () => post("wrong"), onSuccess: invalidate });
   const complete = useMutation({ mutationFn: () => post("complete"), onSuccess: invalidate });
+  const close = useMutation({ mutationFn: () => post("close"), onSuccess: invalidate });
   const stop = useMutation({ mutationFn: () => post("stop"), onSuccess: invalidate });
   const resume = useMutation({ mutationFn: () => post("resume"), onSuccess: invalidate });
   const setRound = useMutation({
@@ -165,7 +172,7 @@ export function useRoomControls(code: string) {
   });
   const end = useMutation({ mutationFn: () => post("end"), onSuccess: invalidate });
 
-  return { start, select, show, skip, reveal, correct, wrong, complete, stop, resume, setRound, end };
+  return { start, select, show, skip, reveal, correct, wrong, complete, close, stop, resume, setRound, end };
 }
 
 export function useCountdown(deadline?: number) {

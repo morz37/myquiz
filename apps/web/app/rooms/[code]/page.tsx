@@ -166,7 +166,7 @@ function Route() {
                         {row.title}
                       </div>
                       {row.cells.map((cell, ci) => {
-                        const active = cell.question_id && cell.question_id === c?.question_id;
+                        const active = cell.question_id && cell.question_id === c?.question_id && phase !== "completed";
                         return (
                           <button
                             key={ci}
@@ -334,9 +334,12 @@ function Route() {
                     )}
 
                     {phase === "completed" && (
-                      <span className="self-center text-sm text-emerald-300/80">
-                        Вопрос завершён — выберите следующий на доске.
-                      </span>
+                      <button
+                        onClick={() => controls.close.mutate()}
+                        className="rounded-2xl border border-white/15 px-5 py-3 font-semibold text-white/85 hover:bg-white/5"
+                      >
+                        Закрыть вопрос
+                      </button>
                     )}
                   </>
                 ) : (

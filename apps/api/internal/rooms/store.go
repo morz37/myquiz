@@ -288,18 +288,50 @@ func (s *Store) AddScore(ctx context.Context, participantID string, delta int32)
 	return score, nil
 }
 
-// InsertAnswer persists a participant answer.
-func (s *Store) InsertAnswer(ctx context.Context, in AnswerInput) error {
+// ListByHost returns all rooms owned by a host, newest first.
+func (s *Store) ListByHost(ctx context.Context, hostID string) ([]HostRoomSummary, error) {
 	query, args, err := psql.
-		Insert("answers").
-		Columns("id", "participant_id", "question_id", "payload", "is_correct", "time_ms", "score").
-		Values(uuid.NewString(), in.ParticipantID, in.QuestionID, sq.Expr("?::jsonb", in.Payload), in.IsCorrect, in.TimeMs, in.Score).
+		Select(
+			"r.id", "r.code", "q.title", "r.status", "r.created_at",
+			"(SELECT COUNT(*) FROM participants WHERE participants.room_id = r.id) AS participant_count",
+		).
+		From("rooms AS r").
+		InnerJoin("quizzes AS q ON q.id = r.quiz_id").
+		Where("r.host_id = ?", hostID).
+		OrderBy("r.created_at DESC").
 		ToSql()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	_, err = s.pool.Exec(ctx, query, args...)
-	return err
+
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	list := []HostRoomSummary{}
+	for rows.Next() {
+		var r HostRoomSummary
+		if err := rows.Scan(&r.ID, &r.Code, &r.QuizTitle, &r.Status, &r.CreatedAt, &r.ParticipantCount); err != nil {
+			return nil, err
+		}
+		list = append(list, r)
+	}
+	return list, rows.Err()
+}
+
+// DeleteByHost removes all rooms owned by a host (cascading participants).
+func (s *Store) DeleteByHost(ctx context.Context, hostID string) (int64, error) {
+	query, args, err := psql.Delete("rooms").Where("host_id = ?", hostID).ToSql()
+	if err != nil {
+		return 0, err
+	}
+	tag, err := s.pool.Exec(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 func scanRoom(row pgx.Row) (Room, error) {

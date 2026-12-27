@@ -50,7 +50,7 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 	usersStore := users.NewStore(pool)
 	quizStore := quizzes.NewStore(pool)
 	roomsStore := rooms.NewStore(pool)
-	hub := game.NewHub(roomsStore, quizStore, log)
+	hub := game.NewHub(roomsStore, quizStore, log, cfg.AppEnv != "production")
 
 	var mediaStorage storage.Storage
 	var mediaDir string
@@ -95,6 +95,7 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 		r.Group(func(r chi.Router) {
 			r.Use(RequireHost(usersSvc, []byte(cfg.HostJWTSecret)))
 			r.Get("/me", authHandler.Me)
+			r.Put("/me", authHandler.UpdateMe)
 
 			r.Route("/quizzes", func(r chi.Router) {
 				r.Get("/", quizHandler.List)
@@ -124,6 +125,8 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 				})
 			})
 
+			r.Get("/rooms", roomHandler.List)
+			r.Delete("/rooms", roomHandler.DeleteAll)
 			r.Post("/rooms", roomHandler.Create)
 			r.Get("/rooms/{code}", roomHandler.HostView)
 			r.Get("/rooms/{code}/ws", wsHandler.Host)
@@ -135,6 +138,7 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 			r.Post("/rooms/{code}/correct", roomHandler.Correct)
 			r.Post("/rooms/{code}/wrong", roomHandler.Wrong)
 			r.Post("/rooms/{code}/complete", roomHandler.Complete)
+			r.Post("/rooms/{code}/close", roomHandler.Close)
 			r.Post("/rooms/{code}/stop", roomHandler.Stop)
 			r.Post("/rooms/{code}/resume", roomHandler.Resume)
 			r.Post("/rooms/{code}/round", roomHandler.SetRound)

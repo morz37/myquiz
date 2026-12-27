@@ -66,6 +66,23 @@ func (s *Store) GetUserByID(ctx context.Context, id string) (User, error) {
 	return scanUser(s.pool.QueryRow(ctx, query, args...))
 }
 
+// UpdateProfile updates a host's display name and optionally password.
+func (s *Store) UpdateProfile(ctx context.Context, id, displayName string, passwordHash *string) (User, error) {
+	b := psql.
+		Update("users").
+		Set("display_name", displayName).
+		Set("updated_at", sq.Expr("now()")).
+		Where("id = ?", id)
+	if passwordHash != nil {
+		b = b.Set("password_hash", *passwordHash)
+	}
+	query, args, err := b.Suffix("RETURNING " + userColumns).ToSql()
+	if err != nil {
+		return User{}, err
+	}
+	return scanUser(s.pool.QueryRow(ctx, query, args...))
+}
+
 func scanUser(row pgx.Row) (User, error) {
 	var u User
 	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.DisplayName, &u.CreatedAt, &u.UpdatedAt)

@@ -126,6 +126,43 @@ func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) {
 	JSON(w, http.StatusOK, newUserResponse(user))
 }
 
+type updateMeRequest struct {
+	DisplayName string `json:"display_name"`
+	Password    string `json:"password"`
+}
+
+// UpdateMe handles PUT /api/v1/me — update the host's display name and (optionally) password.
+func (h *AuthHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		Error(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
+		return
+	}
+
+	var req updateMeRequest
+	if err := decodeJSON(r, &req); err != nil {
+		Error(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON")
+		return
+	}
+
+	displayName := strings.TrimSpace(req.DisplayName)
+	if displayName == "" {
+		Error(w, http.StatusUnprocessableEntity, "invalid_display_name", "display name is required")
+		return
+	}
+	if req.Password != "" && len(req.Password) < 8 {
+		Error(w, http.StatusUnprocessableEntity, "weak_password", "password must be at least 8 characters")
+		return
+	}
+
+	updated, err := h.svc.UpdateProfile(r.Context(), user.ID, displayName, req.Password)
+	if err != nil {
+		Error(w, http.StatusInternalServerError, "internal_error", "could not update profile")
+		return
+	}
+	JSON(w, http.StatusOK, newUserResponse(updated))
+}
+
 // RequireHost authenticates a host request from the host_session cookie.
 func RequireHost(svc *users.Service, secret []byte) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {

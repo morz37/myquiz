@@ -85,6 +85,36 @@ type joinRequest struct {
 	Nickname string `json:"nickname"`
 }
 
+// List handles GET /api/v1/rooms (host) — the host's room history.
+func (h *RoomHandler) List(w http.ResponseWriter, r *http.Request) {
+	owner, ok := UserFromContext(r.Context())
+	if !ok {
+		Error(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
+		return
+	}
+	list, err := h.svc.ListByHost(r.Context(), owner.ID)
+	if err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, map[string]any{"rooms": list})
+}
+
+// DeleteAll handles DELETE /api/v1/rooms (host) — clears the host's room history.
+func (h *RoomHandler) DeleteAll(w http.ResponseWriter, r *http.Request) {
+	owner, ok := UserFromContext(r.Context())
+	if !ok {
+		Error(w, http.StatusUnauthorized, "unauthorized", "not authenticated")
+		return
+	}
+	n, err := h.svc.DeleteAllByHost(r.Context(), owner.ID)
+	if err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, map[string]any{"deleted": n})
+}
+
 // Create handles POST /api/v1/rooms (host).
 func (h *RoomHandler) Create(w http.ResponseWriter, r *http.Request) {
 	owner, ok := UserFromContext(r.Context())
@@ -198,6 +228,19 @@ func (h *RoomHandler) Complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.hub.Complete(r.Context(), room); err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// Close handles POST /api/v1/rooms/{code}/close (host): hide the current question.
+func (h *RoomHandler) Close(w http.ResponseWriter, r *http.Request) {
+	room, ok := h.ownedRoom(w, r)
+	if !ok {
+		return
+	}
+	if err := h.hub.Close(r.Context(), room); err != nil {
 		writeRoomError(w, err)
 		return
 	}
@@ -345,6 +388,11 @@ func (h *RoomHandler) Join(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeRoomError(w, err)
 		return
+	}
+
+	// notify the hub so the host sees the new participant immediately
+	if err := h.hub.Notify(r.Context(), room); err != nil {
+		h.hub.LogError("notify join", err)
 	}
 
 	auth.SetParticipantCookie(w, room.ID, room.Code, token, auth.ParticipantTokenTTL, h.secure)

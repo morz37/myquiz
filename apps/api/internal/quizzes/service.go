@@ -209,6 +209,8 @@ func ValidateQuestionInput(in QuestionInput) error {
 		return invalid("question text is required")
 	case len(in.QuestionText) > 2000:
 		return invalid("question text must be at most 2000 characters")
+	case strings.TrimSpace(in.AnswerText) == "":
+		return invalid("answer text is required")
 	case len(in.AnswerText) > 2000:
 		return invalid("answer text must be at most 2000 characters")
 	case in.ColumnIndex < 0 || in.ColumnIndex > 100:

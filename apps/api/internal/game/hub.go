@@ -32,15 +32,17 @@ type Hub struct {
 	log          *slog.Logger
 	roomsStore   *rooms.Store
 	quizzesStore *quizzes.Store
+	allowAnyWS   bool
 }
 
-// NewHub builds a realtime hub.
-func NewHub(roomsStore *rooms.Store, quizzesStore *quizzes.Store, log *slog.Logger) *Hub {
+// NewHub builds a realtime hub. allowAnyWS relaxes the websocket Origin check (dev).
+func NewHub(roomsStore *rooms.Store, quizzesStore *quizzes.Store, log *slog.Logger, allowAnyWS bool) *Hub {
 	return &Hub{
 		rooms:        map[string]*Room{},
 		log:          log,
 		roomsStore:   roomsStore,
 		quizzesStore: quizzesStore,
+		allowAnyWS:   allowAnyWS,
 	}
 }
 
@@ -198,6 +200,26 @@ func (h *Hub) Complete(ctx context.Context, room rooms.Room) error {
 	return nil
 }
 
+// Close hides the current question (finishes it on the board).
+func (h *Hub) Close(ctx context.Context, room rooms.Room) error {
+	r, err := h.getOrCreate(ctx, room)
+	if err != nil {
+		return err
+	}
+	r.hideCurrent()
+	return nil
+}
+
+// Notify broadcasts the current room state to all connected clients.
+func (h *Hub) Notify(ctx context.Context, room rooms.Room) error {
+	r, err := h.getOrCreate(ctx, room)
+	if err != nil {
+		return err
+	}
+	r.broadcast(context.Background())
+	return nil
+}
+
 // Serve upgrades an HTTP request to a websocket and streams state.
 func (h *Hub) Serve(ctx context.Context, w http.ResponseWriter, req *http.Request, room rooms.Room, id Identity) error {
 	roomState, err := h.getOrCreate(ctx, room)
@@ -206,6 +228,7 @@ func (h *Hub) Serve(ctx context.Context, w http.ResponseWriter, req *http.Reques
 	}
 
 	conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{
+		InsecureSkipVerify: h.allowAnyWS,
 		OriginPatterns: []string{
 			"localhost:3000", "localhost:8080",
 			"127.0.0.1:3000", "127.0.0.1:8080",
@@ -453,7 +476,6 @@ func (r *Room) state(ctx context.Context, host bool) State {
 	r.mu.Unlock()
 
 	dbctx, cancel := r.hub.dbCtx()
-	defer cancel()
 	if participants, err := r.hub.roomsStore.ListParticipants(dbctx, r.id); err == nil {
 		scores := make([]ScoreEntry, 0, len(participants))
 		for _, p := range participants {
@@ -461,6 +483,7 @@ func (r *Room) state(ctx context.Context, host bool) State {
 		}
 		st.Scores = scores
 	}
+	cancel()
 	return st
 }
 
@@ -567,8 +590,8 @@ func (r *Room) armTimerLocked(ms int64) {
 // timerExpired pauses the round when time runs out; the host decides what's next.
 func (r *Room) timerExpired() {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.phase != PhasePlaying {
-		r.mu.Unlock()
 		return
 	}
 	r.timer = nil
@@ -577,7 +600,6 @@ func (r *Room) timerExpired() {
 	if r.current != nil {
 		r.current.deadline = 0
 	}
-	r.mu.Unlock()
 	r.broadcast(context.Background())
 }
 
@@ -691,6 +713,18 @@ func (r *Room) completeQuestion() {
 	for _, pid := range correctPIDs {
 		r.addScore(pid, value)
 	}
+	r.broadcast(context.Background())
+}
+
+// hideCurrent clears the current question so it disappears from all screens.
+func (r *Room) hideCurrent() {
+	r.mu.Lock()
+	r.stopTimerLocked()
+	r.current = nil
+	r.phase = PhaseWaiting
+	r.buzzed = nil
+	r.paused = false
+	r.mu.Unlock()
 	r.broadcast(context.Background())
 }
 
@@ -826,15 +860,13 @@ func (r *Room) resume() {
 	r.mu.Lock()
 	if r.phase == PhasePlaying || r.phase == PhaseRetry {
 		r.paused = false
-		r.attemptStart = time.Now().UnixMilli()
-		if r.current != nil && r.current.deadline == 0 {
-			ms := r.remainingMs
-			if ms <= 0 {
-				ms = r.timerFullMsLocked()
-			}
-			if ms > 0 {
-				r.remainingMs = ms
-			}
+		ms := r.remainingMs
+		if ms <= 0 {
+			ms = r.timerFullMsLocked()
+		}
+		if ms > 0 {
+			r.remainingMs = ms
+			r.attemptStart = time.Now().UnixMilli()
 			r.armTimerLocked(ms)
 		}
 	}

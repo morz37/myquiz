@@ -49,6 +49,16 @@ func (s *Service) CreateRoom(ctx context.Context, hostID, quizID string) (Room, 
 	return s.store.CreateRoom(ctx, hostID, quizID)
 }
 
+// ListByHost returns all rooms owned by the host.
+func (s *Service) ListByHost(ctx context.Context, hostID string) ([]HostRoomSummary, error) {
+	return s.store.ListByHost(ctx, hostID)
+}
+
+// DeleteAllByHost removes all of the host's rooms and returns how many were deleted.
+func (s *Service) DeleteAllByHost(ctx context.Context, hostID string) (int64, error) {
+	return s.store.DeleteByHost(ctx, hostID)
+}
+
 // RoomInfo returns the public room summary for a code.
 func (s *Service) RoomInfo(ctx context.Context, code string) (RoomInfo, error) {
 	return s.store.GetRoomInfo(ctx, code)

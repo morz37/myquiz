@@ -110,7 +110,7 @@ function Route() {
                       {row.title}
                     </div>
                     {row.cells.map((cell, ci) => {
-                      const active = cell.question_id && cell.question_id === c?.question_id;
+                      const active = cell.question_id && cell.question_id === c?.question_id && phase !== "completed";
                       return (
                         <div
                           key={ci}

@@ -73,3 +73,12 @@ export function useLogout() {
     },
   });
 }
+
+export function useUpdateProfile() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { display_name: string; password?: string }) =>
+      api.put<HostUser>("/api/v1/me", input),
+    onSuccess: (user) => queryClient.setQueryData(meQueryKey, user),
+  });
+}

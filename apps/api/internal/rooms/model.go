@@ -49,12 +49,12 @@ type HostRoom struct {
 	Participants []Participant `json:"participants"`
 }
 
-// AnswerInput is a persisted answer row.
-type AnswerInput struct {
-	ParticipantID string
-	QuestionID    string
-	Payload       string
-	IsCorrect     bool
-	TimeMs        int32
-	Score         int32
+// HostRoomSummary is one of a host's rooms in their history list.
+type HostRoomSummary struct {
+	ID               string    `json:"id"`
+	Code             string    `json:"code"`
+	QuizTitle        string    `json:"quiz_title"`
+	Status           string    `json:"status"`
+	CreatedAt        time.Time `json:"created_at"`
+	ParticipantCount int64     `json:"participant_count"`
 }
