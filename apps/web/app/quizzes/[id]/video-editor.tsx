@@ -455,7 +455,7 @@ export function VideoEditorModal({
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 rounded-2xl bg-black/75">
               <p className="text-sm font-semibold text-white/85">Рендер фрагмента…</p>
               <div className="h-1.5 w-2/3 overflow-hidden rounded-full bg-white/15">
-                <div className="h-full rounded-full bg-indigo-400 transition-[width]" style={{ width: `${(exporting ?? 0) * 100}%` }} />
+                <div className="h-full rounded-full bg-indigo-400" style={{ width: `${(exporting ?? 0) * 100}%` }} />
               </div>
               <p className="text-xs text-white/55">{Math.round((exporting ?? 0) * 100)}% · воспроизведение остановлено</p>
             </div>

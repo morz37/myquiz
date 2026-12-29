@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { useMe } from "@/lib/auth";
 import { useCreateRoom } from "@/lib/rooms";
 import { Select } from "@/components/select";
@@ -32,6 +32,7 @@ import {
 import {
   MEDIA_LIMITS,
   MEDIA_LIMIT_LABEL,
+  type MediaKind,
   mediaKindFromUrl,
   mediaKindOf,
   useUploadMedia,
@@ -150,9 +151,11 @@ type MediaSlot = {
   name: string;
   /** Object URL preview for a freshly picked blob. */
   preview: string | null;
+  /** Known media type, so blob: previews render with the right player. */
+  kind: MediaKind | null;
 };
 
-const emptyMediaSlot = (): MediaSlot => ({ id: null, url: null, blob: null, name: "", preview: null });
+const emptyMediaSlot = (): MediaSlot => ({ id: null, url: null, blob: null, name: "", preview: null, kind: null });
 
 const mediaSlotFromQuestion = (id: string | null, url: string | null): MediaSlot => ({
   id,
@@ -160,10 +163,20 @@ const mediaSlotFromQuestion = (id: string | null, url: string | null): MediaSlot
   blob: null,
   name: "",
   preview: null,
+  kind: url ? mediaKindFromUrl(url) : null,
 });
 
 function mediaPreviewUrl(slot: MediaSlot): string | null {
   return slot.preview ?? slot.url;
+}
+
+/** Reports whether a question draft has unsaved changes, keyed per panel. */
+type DirtyReporter = (id: string, dirty: boolean) => void;
+const DirtyContext = createContext<DirtyReporter>(() => {});
+
+/** Structural comparison of two drafts (used to detect unsaved changes). */
+function sameDraft(a: QDraft | null, b: QDraft | null): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** Label for a question without text but with an attached media file. */
@@ -210,6 +223,18 @@ function Editor({ detail }: { detail: QuizDetail }) {
   const createRoom = useCreateRoom();
   const confirmAction = useConfirm();
 
+  const [dirtyIds, setDirtyIds] = useState<Set<string>>(() => new Set());
+  const reportDirty = useCallback<DirtyReporter>((dirtyId, dirty) => {
+    setDirtyIds((prev) => {
+      if (prev.has(dirtyId) === dirty) return prev;
+      const next = new Set(prev);
+      if (dirty) next.add(dirtyId);
+      else next.delete(dirtyId);
+      return next;
+    });
+  }, []);
+  const dirty = dirtyIds.size > 0;
+
   const [tab, setTab] = useState<"settings" | "rounds">("rounds");
   const [title, setTitle] = useState(detail.title);
   const [description, setDescription] = useState(detail.description);
@@ -231,9 +256,36 @@ function Editor({ detail }: { detail: QuizDetail }) {
     });
   }
 
+  useEffect(() => {
+    if (!dirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [dirty]);
+
+  async function guardNavigation(action: () => void) {
+    if (!dirty) {
+      action();
+      return;
+    }
+    const ok = await confirmAction({
+      title: "Покинуть страницу?",
+      description: "Есть несохранённые изменения. Если уйти сейчас, они будут потеряны.",
+      confirmLabel: "Уйти без сохранения",
+      cancelLabel: "Остаться",
+      singleStep: true,
+    });
+    if (ok) action();
+  }
+
   function startPreview() {
-    createRoom.mutate(detail.id, {
-      onSuccess: (res) => router.push(`/rooms/${res.room.code}`),
+    void guardNavigation(() => {
+      createRoom.mutate(detail.id, {
+        onSuccess: (res) => router.push(`/rooms/${res.room.code}`),
+      });
     });
   }
 
@@ -246,16 +298,18 @@ function Editor({ detail }: { detail: QuizDetail }) {
   }
 
   return (
+    <DirtyContext.Provider value={reportDirty}>
     <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 sm:p-6">
       {/* Sticky toolbar */}
       <div className="glass sticky top-2 z-20 flex flex-wrap items-center gap-2 px-3 py-2.5 sm:gap-3">
-        <Link
-          href="/dashboard"
+        <button
+          type="button"
+          onClick={() => void guardNavigation(() => router.push("/dashboard"))}
           aria-label="К списку квизов"
           className="rounded-xl border border-white/15 px-3 py-2 text-sm text-white/85 transition hover:bg-white/5"
         >
           ←
-        </Link>
+        </button>
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -406,7 +460,7 @@ function Editor({ detail }: { detail: QuizDetail }) {
             />
           ))}
 
-          <div>
+          <div className="flex justify-center">
             <button
               type="button"
               onClick={() =>
@@ -427,12 +481,13 @@ function Editor({ detail }: { detail: QuizDetail }) {
               disabled={createRound.isPending}
               className="accent-solid rounded-2xl px-5 py-3 font-semibold text-white disabled:opacity-60"
             >
-              + Добавить раунд
+              Добавить раунд
             </button>
           </div>
         </section>
       )}
     </main>
+    </DirtyContext.Provider>
   );
 }
 
@@ -753,6 +808,24 @@ function CategoryCard({
 
   const [catTitle, setCatTitle] = useState(category.title);
   const [draft, setDraft] = useState<QDraft | null>(null);
+  const [baseline, setBaseline] = useState<QDraft | null>(null);
+
+  const dirtyId = useId();
+  const reportDirty = useContext(DirtyContext);
+  useEffect(() => {
+    reportDirty(dirtyId, draft !== null && !sameDraft(draft, baseline));
+  }, [draft, baseline, dirtyId, reportDirty]);
+  useEffect(() => () => reportDirty(dirtyId, false), [dirtyId, reportDirty]);
+
+  function openDraft(next: QDraft) {
+    setDraft(next);
+    setBaseline(next);
+  }
+
+  function closeDraft() {
+    setDraft(null);
+    setBaseline(null);
+  }
 
   function onChange(patch: Partial<QDraft>) {
     setDraft((d) => (d ? { ...d, ...patch } : d));
@@ -770,7 +843,7 @@ function CategoryCard({
     };
     if (draft.id) await updateQuestion.mutateAsync({ id: draft.id, input });
     else await createQuestion.mutateAsync({ categoryId: category.id, input });
-    setDraft(null);
+    closeDraft();
   }
 
   return (
@@ -814,8 +887,8 @@ function CategoryCard({
               type="button"
               onClick={() =>
                 q
-                  ? setDraft(toQDraft(category.id, q))
-                  : setDraft({
+                  ? openDraft(toQDraft(category.id, q))
+                  : openDraft({
                       id: null,
                       categoryId: category.id,
                       columnIndex: col,
@@ -855,12 +928,12 @@ function CategoryCard({
                   });
                   if (ok) {
                     deleteQuestion.mutate(draft.id!);
-                    setDraft(null);
+                    closeDraft();
                   }
                 }
               : undefined
           }
-          onClose={() => setDraft(null)}
+          onClose={closeDraft}
           saving={createQuestion.isPending || updateQuestion.isPending}
           error={
             (createQuestion.error instanceof Error && createQuestion.error.message) ||
@@ -883,9 +956,27 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
   const confirmAction = useConfirm();
 
   const [draft, setDraft] = useState<QDraft | null>(null);
+  const [baseline, setBaseline] = useState<QDraft | null>(null);
+
+  const dirtyId = useId();
+  const reportDirty = useContext(DirtyContext);
+  useEffect(() => {
+    reportDirty(dirtyId, draft !== null && !sameDraft(draft, baseline));
+  }, [draft, baseline, dirtyId, reportDirty]);
+  useEffect(() => () => reportDirty(dirtyId, false), [dirtyId, reportDirty]);
 
   if (!category) {
     return <p className="text-sm text-white/50">Контейнер вопросов ещё не создан.</p>;
+  }
+
+  function openDraft(next: QDraft) {
+    setDraft(next);
+    setBaseline(next);
+  }
+
+  function closeDraft() {
+    setDraft(null);
+    setBaseline(null);
   }
 
   function onChange(patch: Partial<QDraft>) {
@@ -923,7 +1014,7 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
     };
     if (draft.id) await updateQuestion.mutateAsync({ id: draft.id, input });
     else await createQuestion.mutateAsync({ categoryId: category!.id, input });
-    setDraft(null);
+    closeDraft();
   }
 
   return (
@@ -949,11 +1040,12 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
                 url={q.question_media_url}
                 className="mt-2 w-fit"
                 imgClassName="h-16 rounded-lg object-contain"
+                videoClassName="max-h-16 w-auto rounded-lg object-contain"
               />
             )}
           </div>
           <div className="flex shrink-0 gap-1">
-            <button type="button" onClick={() => setDraft(toQDraft(category.id, q))} className={btn}>
+            <button type="button" onClick={() => openDraft(toQDraft(category.id, q))} className={btn}>
               Изменить
             </button>
             <button
@@ -989,12 +1081,12 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
                   });
                   if (ok) {
                     deleteQuestion.mutate(draft.id!);
-                    setDraft(null);
+                    closeDraft();
                   }
                 }
               : undefined
           }
-          onClose={() => setDraft(null)}
+          onClose={closeDraft}
           saving={createQuestion.isPending || updateQuestion.isPending}
           error={
             (createQuestion.error instanceof Error && createQuestion.error.message) ||
@@ -1003,7 +1095,7 @@ function QuestionsList({ quizId, round, category }: { quizId: string; round: Rou
           }
         />
       ) : (
-        <button type="button" onClick={() => setDraft(newDraft())} className={`${btn} w-fit`}>
+        <button type="button" onClick={() => openDraft(newDraft())} className={`${btn} w-fit`}>
           + Добавить вопрос
         </button>
       )}
@@ -1066,13 +1158,14 @@ function MediaZone({
         <>
           <MediaView
             url={preview}
-            className="max-h-40 overflow-hidden"
+            kind={slot.kind}
+            className="rounded-lg"
             imgClassName="max-h-40 rounded-lg object-contain"
           />
-          <div className="mt-1 flex items-center gap-2 text-xs text-white/50">
-            <span className="min-w-0 flex-1 truncate">{slot.name || "файл"}</span>
+          <div className="mt-2 flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-xs text-white/50">{slot.name || "файл"}</span>
             {slot.blob && (
-              <span className="shrink-0 rounded-full border border-amber-400/30 bg-amber-400/15 px-2 py-0.5 text-amber-200">
+              <span className="shrink-0 rounded-full border border-amber-400/30 bg-amber-400/15 px-2 py-0.5 text-xs text-amber-200">
                 загрузится при сохранении
               </span>
             )}
@@ -1082,7 +1175,7 @@ function MediaZone({
                 e.stopPropagation();
                 onPick();
               }}
-              className="shrink-0 text-indigo-300 hover:underline"
+              className={`shrink-0 ${btn}`}
             >
               Заменить
             </button>
@@ -1097,7 +1190,7 @@ function MediaZone({
                 });
                 if (ok) onClear();
               }}
-              className="shrink-0 text-red-300 hover:underline"
+              className={`shrink-0 ${btnDanger}`}
             >
               Удалить
             </button>
@@ -1170,7 +1263,14 @@ function QuestionPanel({
       setAudioFile(file);
       return;
     }
-    setSlot(target, { id: null, url: null, blob: file, name: file.name, preview: URL.createObjectURL(file) });
+    setSlot(target, {
+      id: null,
+      url: null,
+      blob: file,
+      name: file.name,
+      preview: URL.createObjectURL(file),
+      kind: mediaKindOf(file),
+    });
   }
 
   function onFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -1189,6 +1289,7 @@ function QuestionPanel({
       blob,
       name: `${target === "answer" ? "answer" : "question"}.${ext}`,
       preview: URL.createObjectURL(blob),
+      kind: "image",
     });
   }
 
@@ -1204,6 +1305,7 @@ function QuestionPanel({
       blob,
       name: `video.${ext}`,
       preview: URL.createObjectURL(blob),
+      kind: "video",
     });
   }
 
@@ -1215,6 +1317,7 @@ function QuestionPanel({
       blob: fragment.blob,
       name: fragment.name,
       preview: URL.createObjectURL(fragment.blob),
+      kind: "audio",
     });
   }
 

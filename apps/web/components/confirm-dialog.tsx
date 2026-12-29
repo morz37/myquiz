@@ -14,6 +14,8 @@ export type ConfirmOptions = {
   description?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  /** Skip the extra "Подтвердите ещё раз" step (used for non-destructive prompts). */
+  singleStep?: boolean;
 };
 
 type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
@@ -78,6 +80,7 @@ function ConfirmModal({
 
   const cancelLabel = options.cancelLabel ?? "Отмена";
   const confirmLabel = options.confirmLabel ?? "Удалить";
+  const isFinal = options.singleStep || step === "confirm";
 
   return (
     <motion.div
@@ -98,20 +101,26 @@ function ConfirmModal({
       >
         <div className="flex flex-col items-center text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-500/15 text-red-500">
-            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" />
-            </svg>
+            {options.singleStep ? (
+              <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M12 9v4M12 17h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" />
+              </svg>
+            )}
           </div>
           <h2 className="mt-4 text-lg font-semibold text-white/95">{options.title}</h2>
           <p className="mt-1 text-sm text-white/60">
-            {step === "ask"
-              ? options.description ?? "Это действие нельзя отменить."
-              : "Подтвердите удаление ещё раз — отменить будет нельзя."}
+            {isFinal && !options.singleStep
+              ? "Подтвердите удаление ещё раз — отменить будет нельзя."
+              : options.description ?? "Это действие нельзя отменить."}
           </p>
         </div>
 
         <div className="mt-6 flex gap-2">
-          {step === "ask" ? (
+          {!isFinal ? (
             <>
               <button
                 type="button"
@@ -133,16 +142,18 @@ function ConfirmModal({
             <>
               <button
                 type="button"
-                onClick={() => setStep("ask")}
+                onClick={() => (options.singleStep ? onCancel() : setStep("ask"))}
                 className="flex-1 rounded-xl border border-white/15 px-4 py-2.5 text-sm text-white/85 transition hover:bg-white/5"
               >
-                Назад
+                {options.singleStep ? cancelLabel : "Назад"}
               </button>
               <button
                 type="button"
                 autoFocus
                 onClick={onConfirm}
-                className="flex-1 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-[#fff] transition hover:bg-red-500"
+                className={`flex-1 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                  options.singleStep ? "accent-solid" : "bg-red-600 text-[#fff] hover:bg-red-500"
+                }`}
               >
                 {confirmLabel}
               </button>

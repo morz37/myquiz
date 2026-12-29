@@ -568,7 +568,7 @@ function AudioEditor({
                   <span>{Math.round(encoding * 100)}%</span>
                 </div>
                 <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                  <div className="h-full rounded-full bg-indigo-400 transition-[width]" style={{ width: `${encoding * 100}%` }} />
+                  <div className="h-full rounded-full bg-indigo-400" style={{ width: `${encoding * 100}%` }} />
                 </div>
               </div>
             )}
