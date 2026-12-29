@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { usePathSegment } from "@/lib/route";
 import { Suspense, useCallback, useState } from "react";
 import { ApiRequestError } from "@/lib/api";
 import { type CurrentQuestion, type GameState, formatReaction, useGameSocket } from "@/lib/game";
@@ -38,8 +38,7 @@ function Avatar({ url, name, size = 40 }: { url: string | null; name: string; si
 }
 
 function Route() {
-  const params = useParams<{ code: string }>();
-  const code = (typeof params?.code === "string" ? params.code : "").toUpperCase();
+  const code = usePathSegment(1).toUpperCase();
 
   const info = useRoomInfo(code);
   const me = useParticipantMe(code);
@@ -54,7 +53,7 @@ function Route() {
   const [state, setState] = useState<GameState | null>(null);
   const inGame = Boolean(me.data);
   const onState = useCallback((s: GameState) => setState(s), []);
-  const { send } = useGameSocket(inGame ? `/r/${code}/ws` : "", onState);
+  const { send } = useGameSocket(inGame ? `/api/v1/r/${code}/ws` : "", onState);
 
   if (info.isLoading || me.isLoading) return <Center>Загрузка…</Center>;
 

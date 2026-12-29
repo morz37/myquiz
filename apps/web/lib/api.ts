@@ -1,3 +1,8 @@
+// API_ORIGIN prefixes API requests. It is empty in the desktop build (the API
+// is served from the same origin) and set to the API host during `next dev`,
+// where the Next dev server no longer proxies /api.
+export const API_ORIGIN = process.env.NEXT_PUBLIC_API_ORIGIN ?? "";
+
 export type ApiErrorBody = { code: string; message: string };
 
 export class ApiRequestError extends Error {
@@ -13,7 +18,7 @@ export class ApiRequestError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetch(`${API_ORIGIN}${path}`, {
     ...init,
     credentials: "include",
     headers: {

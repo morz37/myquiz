@@ -1,35 +1,48 @@
 package db
 
 import (
-	"context"
+	"database/sql"
+	_ "embed"
 	"fmt"
-	"time"
+	"os"
+	"path/filepath"
 
-	"github.com/jackc/pgx/v5/pgxpool"
+	_ "modernc.org/sqlite"
 )
 
-// NewPool creates a pgxpool connection pool and verifies connectivity.
-func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
-	cfg, err := pgxpool.ParseConfig(databaseURL)
+//go:embed schema.sql
+var schemaSQL string
+
+// Open opens (creating the file and parent directory if needed) the local
+// SQLite database at path, applies connection pragmas and ensures the schema
+// exists. The returned *DB is safe for concurrent use.
+func Open(path string) (*DB, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("create data dir: %w", err)
+	}
+
+	dsn := fmt.Sprintf(
+		"file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)",
+		path,
+	)
+	sqldb, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("parse database url: %w", err)
+		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
 
-	cfg.MaxConns = 10
-	cfg.MinConns = 1
-	cfg.MaxConnLifetime = time.Hour
+	// A small pool lets reads proceed in parallel (WAL) while writes serialize;
+	// busy_timeout absorbs writer contention on this single-host desktop app.
+	sqldb.SetMaxOpenConns(4)
+	sqldb.SetMaxIdleConns(4)
 
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("create pool: %w", err)
+	if err := sqldb.Ping(); err != nil {
+		_ = sqldb.Close()
+		return nil, fmt.Errorf("ping sqlite: %w", err)
+	}
+	if _, err := sqldb.Exec(schemaSQL); err != nil {
+		_ = sqldb.Close()
+		return nil, fmt.Errorf("apply schema: %w", err)
 	}
 
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := pool.Ping(pingCtx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("ping database: %w", err)
-	}
-
-	return pool, nil
+	return &DB{DB: sqldb}, nil
 }

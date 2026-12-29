@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
-import { Fragment, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
+import { usePathSegment } from "@/lib/route";
+import { useJoinOrigin } from "@/lib/server";
+import { desktop } from "@/lib/desktop";
+import { Fragment, Suspense, useCallback, useEffect, useState } from "react";
 import QRCode from "react-qr-code";
 import { useMe } from "@/lib/auth";
 import { type GameState, formatReaction, useGameSocket, useRoomControls } from "@/lib/game";
 import { MediaView } from "@/components/media";
 import { ThemeToggle } from "@/components/theme-toggle";
-
-const subscribeOrigin = () => () => {};
 
 const phaseLabels: Record<string, string> = {
   waiting: "ожидание выбора",
@@ -46,8 +47,7 @@ function Avatar({ url, name, size = 32 }: { url: string | null; name: string; si
 }
 
 function Route() {
-  const params = useParams<{ code: string }>();
-  const code = (typeof params?.code === "string" ? params.code : "").toUpperCase();
+  const code = usePathSegment(1).toUpperCase();
   const router = useRouter();
   const { data: user, isLoading } = useMe();
   const [state, setState] = useState<GameState | null>(null);
@@ -56,7 +56,7 @@ function Route() {
   const { connected } = useGameSocket(user ? `/api/v1/rooms/${code}/ws` : "", onState);
   const controls = useRoomControls(code);
 
-  const origin = useSyncExternalStore(subscribeOrigin, () => window.location.origin, () => "");
+  const origin = useJoinOrigin();
   useEffect(() => {
     if (!isLoading && !user) router.replace("/login");
   }, [isLoading, user, router]);
@@ -84,6 +84,15 @@ function Route() {
             href={`/rooms/${code}/screen`}
             target="_blank"
             rel="noreferrer"
+            onClick={(e) => {
+              // In the desktop app, open the board as a second window that can
+              // go fullscreen on an external display (HDMI / AirPlay).
+              const bridge = desktop();
+              if (bridge) {
+                e.preventDefault();
+                void bridge.openBoard({ code });
+              }
+            }}
             className="rounded-xl border border-white/15 px-3 py-1.5 text-sm text-white/85 transition hover:bg-white/5"
           >
             Общий экран ↗

@@ -4,7 +4,7 @@ Self-hosted онлайн-квиз в реальном времени для иг
 
 Ведущий (хост) создаёт квиз, запускает комнату и получает ссылку + QR-код. Игроки подключаются со своих телефонов/ПК: вводят ник, делают селфи-аватар и играют в реальном времени. Ведущий управляет игрой со своего «пульта», а на большом экране показывается общая игровая доска/вопрос, которые видят все участники.
 
-Проект полностью self-hosted: свой Go API, PostgreSQL, MinIO (или локальный диск) и Next.js-фронтенд. Никаких внешних сервисов.
+Проект полностью локальный: одно macOS-приложение (Electron) со встроенным Go API, SQLite-базой и медиа на диске. Никаких внешних сервисов, БД и Docker — фронтенд собирается в статический экспорт и отдаётся тем же Go-сервером с одного origin.
 
 ---
 
@@ -39,15 +39,15 @@ Self-hosted онлайн-квиз в реальном времени для иг
 | Backend | Go 1.27 |
 | HTTP-роутер | `github.com/go-chi/chi/v5` + `go-chi/cors` |
 | WebSocket | `github.com/coder/websocket` (+ `wsjson`) |
-| БД | PostgreSQL 16 |
-| Драйвер БД | `github.com/jackc/pgx/v5` + `pgxpool` |
+| БД | SQLite (`modernc.org/sqlite`, чистый Go, без cgo) |
+| Схема | `apps/api/internal/db/schema.sql` (применяется при старте) |
 | Построение SQL | `github.com/Masterminds/squirrel` |
-| Миграции | `goose` (SQL-файлы в `apps/api/migrations`) |
 | Auth | JWT (`golang-jwt/jwt/v5`) в httpOnly cookie, пароли argon2id |
 | ID | `google/uuid`; короткие коды комнат — свой генератор 6 символов |
 | Конфиг | `os.Getenv` + `joho/godotenv`, struct в `internal/config` |
 | Логи | стандартный `log/slog` |
-| Хранение файлов | MinIO (`minio-go/v7`) или локальный диск (fallback) |
+| Хранение файлов | локальный диск (`~/Library/Application Support/myquiz/media`) |
+| Упаковка | Electron (`apps/desktop`) + Go-sidecar, `.dmg` через `electron-builder` |
 | Live-reload Go | `air` |
 | Frontend | Next.js 16 (App Router, Turbopack) + React 19 + TypeScript |
 | Стили | Tailwind CSS v4 |
@@ -56,7 +56,7 @@ Self-hosted онлайн-квиз в реальном времени для иг
 | Кроп изображений | `react-easy-crop` |
 | QR-код | `react-qr-code` |
 
-Порты по умолчанию: web `3000`, api `8080`, postgres `5432`, minio `9000/9001`.
+В дев-режиме: web `3000`, api `8080`. В собранном приложении фронтенд и API живут на одном порту (выбирается на лету), плюс HTTP-хелпер для установки сертификата на порту `+1`.
 
 ---
 
@@ -65,26 +65,25 @@ Self-hosted онлайн-квиз в реальном времени для иг
 ### 3.1 Обзор
 
 ```
-[Browser]
-  ├── Next.js (3000)  ── dev rewrites /api/*, /r/{code}/* ──▶ Go API (8080)
-  └── WebSocket прямо к Go API (8080)  (WS не проксируется, cookie идёт по домену)
-                    │
-                    ▼
-                Go API (8080)
-                  ├── httpx (REST + WS handlers)
-                  ├── services (auth/users, quizzes, rooms)
-                  ├── game (realtime-хаб, конечный автомат)
-                  └── stores (squirrel → pgx) ──▶ PostgreSQL (5432)
-                                                └─▶ MinIO (9000) / FS
+Приложение macOS (Electron)
+  ├── main — окна UI и «доски», трей, запуск sidecar, сеть
+  └── Go sidecar (один origin: статический фронт + API + WS)
+        ├── httpx (REST + WS handlers) + web (раздача export)
+        ├── services (auth/users, quizzes, rooms)
+        ├── game (realtime-хаб, конечный автомат)
+        ├── stores (squirrel → database/sql) ──▶ SQLite (файл myquiz.db)
+        └── storage (FS) ──▶ локальная папка media/
+
+Браузеры игроков подключаются к тому же Go-серверу по LAN-адресу (http/https).
 ```
 
 Бэкенд разделён на слои:
 
 - **httpx** — HTTP/REST-хендлеры, middleware, WS-хендлеры, JSON-ответы.
 - **Сервисы** (`users`, `quizzes`, `rooms`) — доменная логика и валидация; дергают сторы.
-- **Сторы** (`users`, `quizzes`, `rooms`) — доступ к БД через squirrel + pgx.
+- **Сторы** (`users`, `quizzes`, `rooms`) — доступ к БД через squirrel + `database/sql` (SQLite).
 - **game** — realtime-ядро: `Hub` управляет живыми комнатами в памяти и рассылает состояние по WebSocket.
-- **storage** — абстракция хранилища медиа с двумя драйверами.
+- **storage** — хранилище медиа на локальном диске.
 
 ### 3.2 Realtime-хаб и синхронизация
 
@@ -126,54 +125,56 @@ Self-hosted онлайн-квиз в реальном времени для иг
 
 ```
 myquiz/
-├─ .env.example              # шаблон переменных окружения
-├─ docker-compose.yml        # postgres (+ minio)
-├─ Makefile                  # удобные команды разработки
+├─ .env.example              # шаблон переменных окружения (всё опционально)
+├─ Makefile                  # команды разработки и сборки
 ├─ README.md
 └─ apps/
-   ├─ api/                   # Go backend
+   ├─ api/                   # Go backend (встроен в приложение)
    │  ├─ go.mod
    │  ├─ .air.toml           # live-reload
-   │  ├─ migrations/         # goose SQL-миграции (0001..0009)
    │  ├─ cmd/
-   │  │  ├─ api/main.go      # точка входа API
+   │  │  ├─ api/main.go      # точка входа API (+ HTTPS/CA)
    │  │  └─ seed/main.go     # создание тестового хоста
    │  └─ internal/
-   │     ├─ config/          # загрузка и валидация конфига
+   │     ├─ config/          # конфиг, локальные пути, секреты
    │     ├─ logger/          # slog (text/json)
-   │     ├─ db/              # pgxpool + интерфейс DBTX
+   │     ├─ db/              # SQLite (schema.sql, DBTX, helpers)
+   │     ├─ netsvc/          # LAN IP / .local / детект Internet Sharing
+   │     ├─ tlsauth/         # локальный CA и сертификат сервера
    │     ├─ auth/            # argon2id, JWT хоста и участника, cookie
    │     ├─ users/           # хосты: сервис + стор
    │     ├─ quizzes/         # квизы/раунды/категории/вопросы: сервис + стор + модель
    │     ├─ rooms/           # комнаты/участники: сервис + стор + код комнаты
    │     ├─ game/            # realtime-хаб, конечный автомат, события
-   │     ├─ storage/         # MinIO + FS драйверы
+   │     ├─ storage/         # локальный диск
+   │     ├─ web/             # раздача статического export (embed) + SPA-роутинг
    │     └─ httpx/           # роутер, middleware, хендлеры REST/WS, uploads
-   └─ web/                   # Next.js frontend
-      ├─ next.config.ts      # rewrites /api и /r/{code}/* на Go API
-      ├─ app/
-      │  ├─ layout.tsx       # корневой layout + фон + провайдеры
-      │  ├─ providers.tsx    # TanStack Query
-      │  ├─ page.tsx         # главная
-      │  ├─ login/ register/ dashboard/
-      │  ├─ quizzes/[id]/    # редактор квиза (+ image-crop.tsx)
-      │  ├─ rooms/[code]/    # пульт ведущего + screen/ — общий экран
-      │  └─ r/[code]/        # экран игрока (+ camera.tsx)
-      ├─ components/         # backdrop (фон), countdown, motion, timer-bar
-      └─ lib/                # api-клиент, хуки auth/quizzes/rooms/game/uploads
+   ├─ web/                   # Next.js frontend (static export)
+   │  ├─ next.config.ts      # output: "export"
+   │  ├─ app/
+   │  │  ├─ layout.tsx       # корневой layout + фон + провайдеры
+   │  │  ├─ providers.tsx    # TanStack Query
+   │  │  ├─ page.tsx         # главная
+   │  │  ├─ login/ register/ dashboard/
+   │  │  ├─ quizzes/[id]/    # редактор квиза (+ image-crop.tsx)
+   │  │  ├─ rooms/[code]/    # пульт ведущего + screen/ — общий экран
+   │  │  └─ r/[code]/        # экран игрока (+ camera.tsx)
+   │  ├─ components/         # backdrop, connection-card, countdown, motion, timer-bar
+   │  └─ lib/                # api-клиент, хуки auth/quizzes/rooms/game/uploads/server/desktop
+   └─ desktop/               # Electron-обёртка (main.js, preload.js, .dmg)
 ```
 
 ---
 
-## 5. Модель данных (PostgreSQL)
+## 5. Модель данных (SQLite)
 
-Актуальные таблицы (после миграций `0001..0009`):
+Схема описанa в `apps/api/internal/db/schema.sql` и применяется идемпотентно при старте. Таблицы:
 
 - **users** — хосты: `id`, `email`, `password_hash`, `display_name`, `created_at`, `updated_at`. Уникальный индекс на `lower(email)`.
 - **quizzes** — квизы хоста: `owner_id`, `title`, `description`, `default_time_limit_s`, `default_points`, `show_scores` (показывать ли рейтинг игрокам).
 - **rounds** — раунды: `type` (`svoya`/`choice`/`text`), `title`, `host_comment`, `negative_on_wrong`, `answer_mode` (`voice`/`text`), `first_value`, `value_step`, `column_count`, `timer_enabled`, `question_display` (`text`/`category_value`), `host_picks_responder`, `position`.
 - **categories** — категории (строки доски) внутри раунда: `round_id`, `title`, `host_comment`, `position`.
-- **questions** — вопросы: `category_id`, `column_index` (колонка=балл для svoya), `question_text`, `answer_text`, `question_media_id`/`answer_media_id` (ссылки на `media_objects`), `options` (JSONB — варианты для choice), `position`.
+- **questions** — вопросы: `category_id`, `column_index` (колонка=балл для svoya), `question_text`, `answer_text`, `question_media_id`/`answer_media_id` (ссылки на `media_objects`), `options` (TEXT с JSON — варианты для choice), `position`.
 - **rooms** — комнаты: `code` (6 симв.), `quiz_id`, `host_id`, `status` (`lobby`/`playing`/`finished`), `round_index`, `created_at`, `started_at`, `ended_at`.
 - **participants** — игроки: `room_id`, `nickname`, `score`, `avatar_media_id` (ссылка на `media_objects`), `joined_at`, `last_seen_at`. Без ссылки на `users` — никакой связи между комнатами.
 - **media_objects** — медиафайлы: `owner_id` (хост для медиа вопросов), `room_id` (для аватаров), `purpose` (`quiz`/`avatar`), `key`, `kind`, `content_type`, `size_bytes`. Ссылки на файлы хранятся по `id`, а URL строится на чтении.
@@ -267,21 +268,18 @@ myquiz/
 
 - **Пароли**: argon2id (`golang.org/x/crypto/argon2`), encoded-формат `$argon2id$v=19$m=...,t=...,p=...$salt$hash`.
 - **Хост**: JWT HS256 (`HOST_JWT_SECRET`) в cookie `host_session` (`Path=/`, HttpOnly, SameSite=Lax, TTL 7 дней). Middleware `RequireHost` парсит токен и кладёт хоста в контекст.
-- **Участник**: JWT HS256 (`PARTICIPANT_JWT_SECRET`) в cookie `p_session_{roomId}` с `Path=/r/{code}`, HttpOnly, SameSite=Lax, TTL 2 часа; claims `sub` (participant_id), `room` (room_id), `nick`. Middleware `RequireParticipant` проверяет подпись, соответствие комнаты, статус и наличие участника.
+- **Участник**: JWT HS256 (`PARTICIPANT_JWT_SECRET`) в cookie `p_session_{roomId}` с `Path=/api/v1/r/{code}` (совпадает с префиксом participant-API), HttpOnly, SameSite=Lax, TTL 2 часа; claims `sub` (participant_id), `room` (room_id), `nick`. Middleware `RequireParticipant` проверяет подпись, соответствие комнаты, статус и наличие участника.
 - **CORS**: настроено `AllowCredentials: true` для `CORS_ORIGIN` (dev).
 
 ---
 
 ## 9. Хранение медиа
 
-Драйвер выбирается переменной `STORAGE_DRIVER`:
+Медиа хранится на локальном диске в `MEDIA_DIR` (по умолчанию `<data dir>/media`). Внешнего объектного хранилища нет.
 
-- **`minio`** (по умолчанию): объектное хранилище S3-совместимое. Бакет приватный (без public-read); файлы отдаются только через API.
-- **`fs`** (dev-fallback): файлы пишутся в `MEDIA_DIR`.
+Файлы раздаются через `GET /api/v1/media/{key}`: API находит объект в `media_objects`, стримит его с диска и отдаёт с `Content-Type`, `Content-Length`, `X-Content-Type-Options: nosniff` и immutable-кэшем. Ключи непредсказуемы (128 бит), поэтому доступ работает для ведущего, игроков и общего экрана без отдельной авторизации. URL строится из `MEDIA_PUBLIC_URL` (по умолчанию относительный `/api/v1/media`, чтобы клиент использовал свой origin).
 
-В обоих случаях файлы раздаются через `GET /api/v1/media/{key}`: API находит объект в `media_objects`, стримит его из бэкенда и отдаёт с `Content-Type`, `Content-Length`, `X-Content-Type-Options: nosniff` и immutable-кэшем. Ключи непредсказуемы (128 бит), поэтому доступ работает для ведущего, игроков и общего экрана без отдельной авторизации, а публичный бакет не нужен. URL, который возвращается клиенту, строится из `MEDIA_PUBLIC_URL`, так что смена провайдера/домена хранилища не ломает сохранённые ссылки.
-
-Загрузки: `POST /api/v1/uploads` (хост, медиа к вопросу) и `POST /r/{code}/avatar` (участник, селфи). Проверяются тип (изображения PNG/JPEG/WebP/GIF/AVIF, видео MP4/WebM/MOV, аудио MP3/M4A/AAC/OGG/WAV/FLAC), размер (фото ≤2 МБ, аудио ≤10 МБ, видео ≤20 МБ) и реальное содержимое (сниффинг байтов должен совпадать с заявленным типом; активный контент — HTML/SVG/XML — отклоняется). Медиа вопросов учитывается в квоте хоста (300 МБ). Непривязанные объекты старше `MEDIA_GC_GRACE` удаляются фоновой задачей (`MEDIA_GC_INTERVAL`). На клиенте изображения кропаются (`react-easy-crop`), аудио обрезается, видео перекодируется в WebM, селфи делается через `getUserMedia`.
+Загрузки: `POST /api/v1/uploads` (хост, медиа к вопросу) и `POST /api/v1/r/{code}/avatar` (участник, селфи). Проверяются тип (изображения PNG/JPEG/WebP/GIF/AVIF, видео MP4/WebM/MOV, аудио MP3/M4A/AAC/OGG/WAV/FLAC), размер (фото ≤2 МБ, аудио ≤10 МБ, видео ≤20 МБ) и реальное содержимое (сниффинг байтов должен совпадать с заявленным типом; активный контент — HTML/SVG/XML — отклоняется). Медиа вопросов учитывается в квоте хоста (300 МБ). Непривязанные объекты старше `MEDIA_GC_GRACE` удаляются фоновой задачей (`MEDIA_GC_INTERVAL`). На клиенте изображения кропаются (`react-easy-crop`), аудио обрезается, видео перекодируется в WebM, селфи делается через `getUserMedia`.
 
 ---
 
@@ -320,27 +318,19 @@ myquiz/
 
 ## 12. Локальный запуск
 
-**Требования**: Go 1.27+, Node 20+, Docker, `air`, `goose` (`go install github.com/pressly/goose/v3/cmd/goose@latest`), `sqlc` не нужен.
+**Требования**: Go 1.27+, Node 20+. Docker/Postgres/MinIO/`goose` больше не нужны.
 
 ```bash
-# 1) инструменты
-brew install goose          # или go install github.com/pressly/goose/v3/cmd/goose@latest
-go install github.com/air-verse/air@latest
-
-# 2) окружение
+# 1) окружение (опционально; всё имеет дефолты)
 cp .env.example .env
 
-# 3) зависимости API
+# 2) зависимости API
 make tidy
 
-# 4) поднять БД (+MinIO, если доступен образ) и применить миграции
-make up
-make migrate-up
-
-# 5) тестовый хост (test@local / test1234)
+# 3) тестовый хост (test@local / test1234) — создаётся в локальной SQLite
 make seed
 
-# 6) запуск: API (8080) и web (3000)
+# 4) запуск: API (8080) и web (3000)
 make api      # в отдельном терминале
 make web      # в отдельном терминале
 # или сразу оба:
@@ -349,26 +339,40 @@ make dev
 
 Открыть `http://localhost:3000`, войти как `test@local` / `test1234`, создать квиз, запустить комнату, открыть ссылку игрока во второй вкладке.
 
+### Сборка macOS-приложения
+
+```bash
+make desktop      # web-export + universal Go-sidecar + .dmg (без подписи)
+# результат: apps/desktop/dist/myquiz-0.1.0-arm64.dmg
+```
+
+Внутри `.app` один Go-бинарник (универсальный, arm64+x86_64) отдаёт и статический фронт, и API на одном порту. Данные — в `~/Library/Application Support/myquiz`: `myquiz.db`, `media/`, `secrets.json`, `tls/` (локальный CA).
+
+**Подключение игроков.** Режим A (общий Wi-Fi): приложение показывает LAN-адрес и QR, а также `<hostname>.local` для устройств Apple. Режим C (Mac как точка доступа): карточка «Подключение игроков» ведёт в macOS «Общий доступ к интернету» (нужны права администратора) и показывает, активна ли раздача. macOS требует источник для раздачи, поэтому либо подключайте Mac проводом/iPhone (тогда интернет у игроков сохраняется через NAT), либо, если интернета нет совсем, раздайте сеть с телефона-хотспота и подключите к ней Mac и игроков. У macOS нет публичного API для включения раздачи — приложение только ведёт по шагам и детектит результат.
+
+**HTTPS и камера.** Live-селфи требует secure context, поэтому приложение обслуживается по HTTPS с локальным CA. Игроки один раз устанавливают сертификат: откройте `http://<LAN-IP>:<порт+1>` и скачайте `ca.crt` (инструкции для iOS/Android на той же странице).
+
 ### Переменные окружения (`.env`)
+
+Все переменные опциональны; приложение работает без них.
 
 | Переменная | Назначение |
 |---|---|
 | `APP_ENV` | окружение (`development`/`production`) |
 | `PORT` | порт API |
-| `DATABASE_URL` | строка подключения к PostgreSQL |
-| `HOST_JWT_SECRET` | секрет JWT хоста |
-| `PARTICIPANT_JWT_SECRET` | отдельный секрет JWT участника |
-| `CORS_ORIGIN` | origin фронтенда для CORS |
-| `MINIO_*` | параметры MinIO (endpoint, ключи, бакет, SSL) |
-| `MEDIA_PUBLIC_URL` | публичный базовый URL раздачи медиа (`/api/v1/media`) |
-| `STORAGE_DRIVER` | `minio` или `fs` |
-| `MEDIA_DIR` | каталог для драйвера `fs` |
-| `MEDIA_GC_INTERVAL` | период фоновой очистки непривязанных медиа (напр. `6h`) |
-| `MEDIA_GC_GRACE` | сколько хранить неиспользуемый объект до удаления (напр. `24h`) |
+| `BIND_ADDR` | интерфейс прослушивания (`0.0.0.0` — доступно игрокам в сети) |
+| `MYQUIZ_DATA_DIR` | корень локального состояния (по умолчанию `~/Library/Application Support/myquiz`) |
+| `DB_PATH` / `MEDIA_DIR` | пути к SQLite и медиа (по умолчанию внутри data dir) |
+| `MYQUIZ_HTTPS` | `1` — обслуживать по HTTPS с локальным CA |
+| `SECURE_COOKIES` | пометить сессионные cookie как Secure (по умолчанию = `MYQUIZ_HTTPS`) |
+| `HOST_JWT_SECRET` / `PARTICIPANT_JWT_SECRET` | секреты JWT (иначе генерируются в `secrets.json`) |
+| `CORS_ORIGIN` | origin фронтенда для CORS (нужно только для `next dev`) |
+| `MEDIA_PUBLIC_URL` | базовый URL раздачи медиа (по умолчанию `/api/v1/media`) |
+| `MEDIA_GC_INTERVAL` / `MEDIA_GC_GRACE` | период и «льготный» срок очистки непривязанных медиа |
 
 ### Команды Makefile
 
-`make up` / `make down` / `make logs` / `make psql` — управление Docker; `make migrate-up` / `migrate-down` / `migrate-create` — миграции goose; `make api` (air), `make web` (next dev), `make dev` (compose + миграции + оба сервера); `make seed` — тестовый хост; `make tidy` — `go mod tidy`.
+`make api` — запустить Go API; `make web` — `next dev` (с `NEXT_PUBLIC_API_ORIGIN` на :8080); `make dev` — оба; `make seed` — тестовый хост; `make web-export` — собрать статический фронт и встроить в Go; `make desktop-bin` — универсальный Go-sidecar; `make desktop` — полная сборка `.dmg`; `make tidy` — `go mod tidy`.
 
 ---
 

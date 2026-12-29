@@ -2,16 +2,16 @@ package rooms
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"myquiz/internal/db"
 )
 
-var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
+var psql = sq.StatementBuilder.PlaceholderFormat(sq.Question)
 
 const (
 	roomColumns        = "id, code, quiz_id, host_id, status, round_index, current_question_index, created_at, started_at, ended_at"
@@ -20,13 +20,13 @@ const (
 
 // Store persists rooms and participants using squirrel-generated SQL.
 type Store struct {
-	pool      *pgxpool.Pool
+	pool      *db.DB
 	mediaBase string
 }
 
 // NewStore builds a rooms store. mediaBase is the prefix avatar media URLs are
 // served from; avatar URLs are resolved from it on read.
-func NewStore(pool *pgxpool.Pool, mediaBase string) *Store {
+func NewStore(pool *db.DB, mediaBase string) *Store {
 	return &Store{pool: pool, mediaBase: mediaBase}
 }
 
@@ -43,7 +43,7 @@ func (s *Store) CreateRoom(ctx context.Context, hostID, quizID string) (Room, er
 	}
 	var one int
 	if err := s.pool.QueryRow(ctx, ownedQuery, ownedArgs...).Scan(&one); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return Room{}, ErrQuizNotFound
 		}
 		return Room{}, err
@@ -89,7 +89,7 @@ func (s *Store) GetRoomByCode(ctx context.Context, code string) (Room, error) {
 	}
 	room, err := scanRoom(s.pool.QueryRow(ctx, query, args...))
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return Room{}, ErrRoomNotFound
 		}
 		return Room{}, err
@@ -118,7 +118,7 @@ func (s *Store) GetRoomInfo(ctx context.Context, code string) (RoomInfo, error) 
 		&info.Code, &info.Status, &info.QuizTitle, &info.QuestionCount, &info.ParticipantCount,
 	)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return RoomInfo{}, ErrRoomNotFound
 		}
 		return RoomInfo{}, err
@@ -139,7 +139,7 @@ func (s *Store) GetHostRoom(ctx context.Context, hostID, code string) (Room, err
 	}
 	room, err := scanRoom(s.pool.QueryRow(ctx, query, args...))
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return Room{}, ErrRoomNotFound
 		}
 		return Room{}, err
@@ -179,7 +179,7 @@ func (s *Store) GetParticipant(ctx context.Context, id, roomID string) (Particip
 	}
 	participant, err := scanParticipant(s.pool.QueryRow(ctx, query, args...))
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return Participant{}, ErrNotInGame
 		}
 		return Participant{}, err
@@ -279,7 +279,7 @@ func (s *Store) Start(ctx context.Context, roomID string) error {
 		Set("status", StatusPlaying).
 		Set("round_index", 0).
 		Set("current_question_index", -1).
-		Set("started_at", sq.Expr("now()")).
+		Set("started_at", sq.Expr("CURRENT_TIMESTAMP")).
 		Where("id = ?", roomID).
 		ToSql()
 	if err != nil {
@@ -322,7 +322,7 @@ func (s *Store) Finish(ctx context.Context, roomID string) error {
 	query, args, err := psql.
 		Update("rooms").
 		Set("status", StatusFinished).
-		Set("ended_at", sq.Expr("now()")).
+		Set("ended_at", sq.Expr("CURRENT_TIMESTAMP")).
 		Where("id = ?", roomID).
 		ToSql()
 	if err != nil {
@@ -337,7 +337,7 @@ func (s *Store) AddScore(ctx context.Context, participantID string, delta int32)
 	query, args, err := psql.
 		Update("participants").
 		Set("score", sq.Expr("score + ?", delta)).
-		Set("last_seen_at", sq.Expr("now()")).
+		Set("last_seen_at", sq.Expr("CURRENT_TIMESTAMP")).
 		Where("id = ?", participantID).
 		Suffix("RETURNING score").
 		ToSql()
@@ -394,10 +394,10 @@ func (s *Store) DeleteByHost(ctx context.Context, hostID string) (int64, error) 
 	if err != nil {
 		return 0, err
 	}
-	return tag.RowsAffected(), nil
+	return db.Affected(tag), nil
 }
 
-func scanRoom(row pgx.Row) (Room, error) {
+func scanRoom(row db.Row) (Room, error) {
 	var r Room
 	err := row.Scan(
 		&r.ID, &r.Code, &r.QuizID, &r.HostID, &r.Status,
@@ -406,7 +406,7 @@ func scanRoom(row pgx.Row) (Room, error) {
 	return r, err
 }
 
-func scanParticipant(row pgx.Row) (Participant, error) {
+func scanParticipant(row db.Row) (Participant, error) {
 	var p Participant
 	err := row.Scan(
 		&p.ID, &p.RoomID, &p.Nickname, &p.Score, &p.AvatarMediaID, &p.JoinedAt, &p.LastSeenAt,
@@ -419,7 +419,7 @@ func (s *Store) SetParticipantAvatar(ctx context.Context, id, avatarMediaID stri
 	query, args, err := psql.
 		Update("participants").
 		Set("avatar_media_id", avatarMediaID).
-		Set("last_seen_at", sq.Expr("now()")).
+		Set("last_seen_at", sq.Expr("CURRENT_TIMESTAMP")).
 		Where("id = ?", id).
 		ToSql()
 	if err != nil {
@@ -430,9 +430,5 @@ func (s *Store) SetParticipantAvatar(ctx context.Context, id, avatarMediaID stri
 }
 
 func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return pgErr.Code == "23505"
-	}
-	return false
+	return db.IsUniqueViolation(err)
 }

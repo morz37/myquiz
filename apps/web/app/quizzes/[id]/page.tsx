@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { usePathSegment } from "@/lib/route";
 import { Suspense, createContext, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 import { useMe } from "@/lib/auth";
 import { useCreateRoom } from "@/lib/rooms";
@@ -76,8 +77,7 @@ function Center({ children }: { children: React.ReactNode }) {
 }
 
 function Route() {
-  const params = useParams<{ id: string }>();
-  const id = typeof params?.id === "string" ? params.id : "";
+  const id = usePathSegment(1);
   const router = useRouter();
   const { data: user, isLoading } = useMe();
   const quiz = useQuiz(id);

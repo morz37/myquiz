@@ -2,16 +2,16 @@ package users
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"myquiz/internal/auth"
+	"myquiz/internal/db"
 )
 
 // Sentinel errors returned by the service.
@@ -58,7 +58,7 @@ func (s *Service) Register(ctx context.Context, email, password, displayName str
 func (s *Service) Login(ctx context.Context, email, password string) (User, string, error) {
 	user, err := s.store.GetUserByEmail(ctx, NormalizeEmail(email))
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, "", ErrInvalidCredentials
 		}
 		return User{}, "", fmt.Errorf("get user by email: %w", err)
@@ -107,9 +107,5 @@ func NormalizeEmail(email string) string {
 }
 
 func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		return pgErr.Code == "23505"
-	}
-	return false
+	return db.IsUniqueViolation(err)
 }

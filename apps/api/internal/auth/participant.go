@@ -68,12 +68,19 @@ func ParseParticipantToken(tokenStr string, secret []byte) (ParticipantClaims, e
 	}, nil
 }
 
-// SetParticipantCookie writes the participant cookie scoped to /r/{code}.
+// ParticipantCookiePath is the path prefix the participant cookie is scoped to.
+// The participant API lives under /api/v1/r/{code}, so the cookie must cover
+// that path (not the /r/{code} page URL) or the browser never sends it.
+func ParticipantCookiePath(code string) string {
+	return "/api/v1/r/" + code
+}
+
+// SetParticipantCookie writes the participant cookie scoped to the room's API.
 func SetParticipantCookie(w http.ResponseWriter, roomID, code, token string, ttl time.Duration, secure bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     ParticipantCookieName(roomID),
 		Value:    token,
-		Path:     "/r/" + code,
+		Path:     ParticipantCookiePath(code),
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
@@ -87,7 +94,7 @@ func ClearParticipantCookie(w http.ResponseWriter, roomID, code string, secure b
 	http.SetCookie(w, &http.Cookie{
 		Name:     ParticipantCookieName(roomID),
 		Value:    "",
-		Path:     "/r/" + code,
+		Path:     ParticipantCookiePath(code),
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,

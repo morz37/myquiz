@@ -4,22 +4,22 @@ import (
 	"context"
 
 	sq "github.com/Masterminds/squirrel"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"myquiz/internal/db"
 )
 
-// psql builds dollar-placeholder statements for PostgreSQL.
-var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
+// psql builds question-mark placeholder statements for SQLite.
+var psql = sq.StatementBuilder.PlaceholderFormat(sq.Question)
 
 const userColumns = "id, email, password_hash, display_name, created_at, updated_at"
 
 // Store provides user persistence using squirrel-generated SQL.
 type Store struct {
-	pool *pgxpool.Pool
+	pool *db.DB
 }
 
 // NewStore builds a user store.
-func NewStore(pool *pgxpool.Pool) *Store {
+func NewStore(pool *db.DB) *Store {
 	return &Store{pool: pool}
 }
 
@@ -71,7 +71,7 @@ func (s *Store) UpdateProfile(ctx context.Context, id, displayName string, passw
 	b := psql.
 		Update("users").
 		Set("display_name", displayName).
-		Set("updated_at", sq.Expr("now()")).
+		Set("updated_at", sq.Expr("CURRENT_TIMESTAMP")).
 		Where("id = ?", id)
 	if passwordHash != nil {
 		b = b.Set("password_hash", *passwordHash)
@@ -83,7 +83,7 @@ func (s *Store) UpdateProfile(ctx context.Context, id, displayName string, passw
 	return scanUser(s.pool.QueryRow(ctx, query, args...))
 }
 
-func scanUser(row pgx.Row) (User, error) {
+func scanUser(row db.Row) (User, error) {
 	var u User
 	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.DisplayName, &u.CreatedAt, &u.UpdatedAt)
 	return u, err

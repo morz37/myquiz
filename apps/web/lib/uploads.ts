@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "./api";
+import { API_ORIGIN, api } from "./api";
 
 export type MediaKind = "image" | "video" | "audio";
 
@@ -99,7 +99,7 @@ export async function uploadMedia(blob: Blob, name: string): Promise<UploadedMed
   const form = new FormData();
   form.append("file", blob, name);
 
-  const res = await fetch("/api/v1/uploads", {
+  const res = await fetch(`${API_ORIGIN}/api/v1/uploads`, {
     method: "POST",
     body: form,
     credentials: "include",

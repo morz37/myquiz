@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiRequestError, api } from "./api";
+import { API_ORIGIN, ApiRequestError, api } from "./api";
 
 export type Room = {
   id: string;
@@ -82,7 +82,7 @@ export function useHostRoom(code: string) {
 export function useRoomInfo(code: string) {
   return useQuery({
     queryKey: ["roomInfo", code],
-    queryFn: () => api.get<RoomInfo>(`/r/${code}/info`),
+    queryFn: () => api.get<RoomInfo>(`/api/v1/r/${code}/info`),
     enabled: code.length > 0,
     retry: false,
   });
@@ -92,7 +92,7 @@ export function useJoin(code: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (nickname: string) =>
-      api.post<{ participant: Participant; room_status: string }>(`/r/${code}/join`, {
+      api.post<{ participant: Participant; room_status: string }>(`/api/v1/r/${code}/join`, {
         nickname,
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["participantMe", code] }),
@@ -105,7 +105,7 @@ export function useParticipantMe(code: string) {
     queryFn: async () => {
       try {
         return await api.get<{ participant: Participant; room_status: string }>(
-          `/r/${code}/me`,
+          `/api/v1/r/${code}/me`,
         );
       } catch (err) {
         if (err instanceof ApiRequestError && err.status === 401) {
@@ -125,7 +125,7 @@ export function useUploadAvatar(code: string) {
     mutationFn: async (file: Blob) => {
       const form = new FormData();
       form.append("file", file, "avatar.png");
-      const res = await fetch(`/r/${code}/avatar`, {
+      const res = await fetch(`${API_ORIGIN}/api/v1/r/${code}/avatar`, {
         method: "POST",
         body: form,
         credentials: "include",

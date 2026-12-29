@@ -33,9 +33,9 @@ func main() {
 	log := logger.New(cfg.AppEnv)
 
 	ctx := context.Background()
-	pool, err := db.NewPool(ctx, cfg.DatabaseURL)
+	pool, err := db.Open(cfg.DBPath)
 	if err != nil {
-		log.Error("failed to connect to database", "err", err)
+		log.Error("failed to open database", "err", err, "path", cfg.DBPath)
 		os.Exit(1)
 	}
 	defer pool.Close()

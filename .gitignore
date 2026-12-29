@@ -6,7 +6,12 @@ tmp/
 node_modules/
 .next/
 dist/
+# Keep the embed placeholder, ignore the copied web export build output.
+!apps/api/internal/web/dist/
+apps/api/internal/web/dist/*
+!apps/api/internal/web/dist/.gitkeep
 .DS_Store
 apps/api/tmp/
+apps/desktop/resources/
 files/
 *.tsbuildinfo

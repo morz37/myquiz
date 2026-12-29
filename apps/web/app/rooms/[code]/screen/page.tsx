@@ -1,14 +1,14 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
-import { Fragment, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
+import { usePathSegment } from "@/lib/route";
+import { useJoinOrigin } from "@/lib/server";
+import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "react-qr-code";
 import { useMe } from "@/lib/auth";
 import { type GameState, formatReaction, useGameSocket } from "@/lib/game";
 import { Countdown } from "@/components/countdown";
 import { StageMedia, type StageMode } from "@/components/media-stage";
-
-const subscribeOrigin = () => () => {};
 
 export default function ScreenPage() {
   return (
@@ -19,8 +19,7 @@ export default function ScreenPage() {
 }
 
 function Route() {
-  const params = useParams<{ code: string }>();
-  const code = (typeof params?.code === "string" ? params.code : "").toUpperCase();
+  const code = usePathSegment(1).toUpperCase();
   const router = useRouter();
   const { data: user, isLoading } = useMe();
   const [state, setState] = useState<GameState | null>(null);
@@ -28,7 +27,7 @@ function Route() {
   const onState = useCallback((s: GameState) => setState(s), []);
   useGameSocket(user ? `/api/v1/rooms/${code}/ws` : "", onState);
 
-  const origin = useSyncExternalStore(subscribeOrigin, () => window.location.origin, () => "");
+  const origin = useJoinOrigin();
   useEffect(() => {
     if (!isLoading && !user) router.replace("/login");
   }, [isLoading, user, router]);
