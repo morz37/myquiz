@@ -104,30 +104,58 @@ export function AutoAudio({ url, mode }: { url: string; mode: StageMode }) {
 
 /**
  * Plays a video on the big screen without player controls, following the stage
- * mode and falling back to muted playback when autoplay is blocked.
+ * mode. If the browser blocks audible autoplay, the clip starts muted and an
+ * "unmute" button lets the host restore the sound with a user gesture.
  */
 export function AutoVideo({ url, mode, className = "" }: { url: string; mode: StageMode; className?: string }) {
   const ref = useRef<HTMLVideoElement>(null);
-  const [muted, setMuted] = useState(false);
+  const [blocked, setBlocked] = useState(false);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (mode === "play") {
-      el.play().catch(() => {
-        el.muted = true;
-        setMuted(true);
-        el.play().catch(() => {});
-      });
+      el.muted = false;
+      el.play()
+        .then(() => setBlocked(false))
+        .catch(() => {
+          // Audible autoplay was blocked: play muted and offer an unmute button.
+          el.muted = true;
+          el.play()
+            .then(() => setBlocked(true))
+            .catch(() => {});
+        });
     } else if (mode === "pause") {
       el.pause();
     } else {
       el.pause();
       el.currentTime = 0;
     }
-  }, [url, mode, muted]);
+  }, [url, mode]);
 
-  return <video ref={ref} src={url} muted={muted} playsInline loop={false} className={className} />;
+  function enableSound() {
+    const el = ref.current;
+    if (!el) return;
+    el.muted = false;
+    el.play()
+      .then(() => setBlocked(false))
+      .catch(() => {});
+  }
+
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <video ref={ref} src={url} playsInline loop={false} className={className} />
+      {blocked && (
+        <button
+          type="button"
+          onClick={enableSound}
+          className="accent-solid rounded-xl px-4 py-2 text-sm font-semibold text-white"
+        >
+          🔊 Включить звук
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** Renders a question/answer media file for the big screen: equalizer for

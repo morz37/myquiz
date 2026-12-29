@@ -9,6 +9,15 @@ import { useMe } from "@/lib/auth";
 import { type GameState, formatReaction, useGameSocket } from "@/lib/game";
 import { Countdown } from "@/components/countdown";
 import { StageMedia, type StageMode } from "@/components/media-stage";
+import { mediaKindFromUrl } from "@/lib/uploads";
+
+/** True when the current question or answer already carries audio/video sound. */
+function questionHasSound(c: GameState["current"]): boolean {
+  if (!c) return false;
+  const kind = mediaKindFromUrl(c.question_media_url);
+  const answerKind = mediaKindFromUrl(c.answer_media_url);
+  return kind === "audio" || kind === "video" || answerKind === "audio" || answerKind === "video";
+}
 
 export default function ScreenPage() {
   return (
@@ -33,14 +42,55 @@ function Route() {
   }, [isLoading, user, router]);
 
   const prevResult = useRef("");
+  const correctAudioRef = useRef<HTMLAudioElement>(null);
+  const wrongAudioRef = useRef<HTMLAudioElement>(null);
+  const [soundBlocked, setSoundBlocked] = useState(false);
+
+  function playSound(el: HTMLAudioElement | null) {
+    if (!el) return;
+    try {
+      el.currentTime = 0;
+    } catch {
+      /* media not ready to seek yet */
+    }
+    el.play()
+      .then(() => setSoundBlocked(false))
+      .catch(() => setSoundBlocked(true));
+  }
+
+  // Some browsers block autoplay until the page sees a user gesture; a click
+  // unlocks playback for the rest of the game.
+  function unlockSounds() {
+    for (const el of [correctAudioRef.current, wrongAudioRef.current]) {
+      if (!el) continue;
+      const volume = el.volume;
+      el.volume = 0;
+      el.play()
+        .then(() => {
+          el.pause();
+          el.currentTime = 0;
+          el.volume = volume;
+        })
+        .catch(() => {
+          el.volume = volume;
+        });
+    }
+    setSoundBlocked(false);
+  }
+
   useEffect(() => {
     const lr = state?.last_result ?? "";
     if (lr === prevResult.current) return;
     prevResult.current = lr;
     if (lr === "correct" || lr === "wrong") {
       window.dispatchEvent(new CustomEvent("myquiz:effect", { detail: lr }));
+      // When the question/answer has its own media sound, do not add the
+      // "правильно"/"неправильно" sound on top of it.
+      if (!questionHasSound(state?.current ?? null)) {
+        playSound(lr === "correct" ? correctAudioRef.current : wrongAudioRef.current);
+      }
     }
-  }, [state?.last_result]);
+  }, [state]);
 
   useEffect(() => {
     const t = state?.theme;
@@ -73,9 +123,26 @@ function Route() {
 
   return (
     <div className="flex min-h-dvh flex-col p-6">
+      {state?.correct_sound_url && (
+        <audio ref={correctAudioRef} src={state.correct_sound_url} preload="auto" className="hidden" />
+      )}
+      {state?.wrong_sound_url && (
+        <audio ref={wrongAudioRef} src={state.wrong_sound_url} preload="auto" className="hidden" />
+      )}
       <div className="flex items-center justify-between">
         <span className="accent-text text-xl font-semibold">{state?.quiz_title ?? "myquiz"}</span>
-        <span className="text-sm text-white/40">Комната: {code}</span>
+        <div className="flex items-center gap-3">
+          {soundBlocked && (state?.correct_sound_url || state?.wrong_sound_url) && (
+            <button
+              type="button"
+              onClick={unlockSounds}
+              className="accent-solid rounded-xl px-3 py-1.5 text-sm font-semibold text-white"
+            >
+              🔊 Включить звуки ответов
+            </button>
+          )}
+          <span className="text-sm text-white/40">Комната: {code}</span>
+        </div>
       </div>
 
       {status === "lobby" && (

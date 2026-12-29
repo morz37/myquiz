@@ -51,6 +51,7 @@ function Route() {
   const router = useRouter();
   const { data: user, isLoading } = useMe();
   const [state, setState] = useState<GameState | null>(null);
+  const [editScore, setEditScore] = useState<{ id: string; value: string } | null>(null);
 
   const onState = useCallback((s: GameState) => setState(s), []);
   const { connected } = useGameSocket(user ? `/api/v1/rooms/${code}/ws` : "", onState);
@@ -461,20 +462,73 @@ function Route() {
               <p className="mt-2 text-sm text-white/50">Пока нет игроков.</p>
             ) : (
               <ol className="mt-3 flex flex-col gap-2">
-                {state.scores.map((s) => (
-                  <li
-                    key={s.participant_id}
-                    className={`flex items-center gap-3 rounded-xl border px-4 py-2 ${
-                      state.wrong_players.includes(s.participant_id)
-                        ? "border-red-400/30 bg-red-500/5"
-                        : "border-white/10 bg-black/20"
-                    }`}
-                  >
-                    <Avatar url={s.avatar_url} name={s.nickname} size={32} />
-                    <span className="flex-1 text-white/90">{s.nickname}</span>
-                    <span className="font-semibold text-white/85">{s.score}</span>
-                  </li>
-                ))}
+                {state.scores.map((s) => {
+                  const editing = editScore?.id === s.participant_id;
+                  return (
+                    <li
+                      key={s.participant_id}
+                      className={`flex items-center gap-3 rounded-xl border px-4 py-2 ${
+                        state.wrong_players.includes(s.participant_id)
+                          ? "border-red-400/30 bg-red-500/5"
+                          : "border-white/10 bg-black/20"
+                      }`}
+                    >
+                      <Avatar url={s.avatar_url} name={s.nickname} size={32} />
+                      <span className="flex-1 text-white/90">{s.nickname}</span>
+                      {editing ? (
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            const value = Number(editScore.value);
+                            if (Number.isFinite(value)) {
+                              controls.setScore.mutate({
+                                participantId: s.participant_id,
+                                score: Math.round(value),
+                              });
+                            }
+                            setEditScore(null);
+                          }}
+                          className="flex items-center gap-1"
+                        >
+                          <input
+                            type="number"
+                            autoFocus
+                            value={editScore.value}
+                            onChange={(e) => setEditScore({ id: s.participant_id, value: e.target.value })}
+                            className="w-20 rounded-lg border border-white/15 bg-black/30 px-2 py-1 text-right text-sm text-white outline-none focus:border-indigo-400/60"
+                          />
+                          <button
+                            type="submit"
+                            className="rounded-lg border border-white/15 px-2 py-1 text-xs text-white/85 hover:bg-white/5"
+                          >
+                            OK
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditScore(null)}
+                            className="rounded-lg border border-white/15 px-2 py-1 text-xs text-white/70 hover:bg-white/5"
+                            aria-label="Отмена"
+                          >
+                            ✕
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <span className="font-semibold text-white/85">{s.score}</span>
+                          <button
+                            type="button"
+                            onClick={() => setEditScore({ id: s.participant_id, value: String(s.score) })}
+                            className="rounded-lg border border-white/10 px-2 py-1 text-xs text-white/60 hover:bg-white/5"
+                            aria-label={`Изменить баллы: ${s.nickname}`}
+                            title="Изменить баллы"
+                          >
+                            ✎
+                          </button>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
               </ol>
             )}
           </div>

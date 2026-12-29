@@ -12,6 +12,10 @@ export type Quiz = {
   answer_time_limit_s: number;
   default_points: number;
   show_scores: boolean;
+  correct_sound_media_id: string | null;
+  wrong_sound_media_id: string | null;
+  correct_sound_url: string | null;
+  wrong_sound_url: string | null;
   created_at: string;
   updated_at: string;
   question_count: number;
@@ -70,6 +74,8 @@ export type QuizInput = {
   answer_time_limit_s?: number;
   default_points: number;
   show_scores?: boolean;
+  correct_sound_media_id?: string | null;
+  wrong_sound_media_id?: string | null;
 };
 
 export type RoundInput = {

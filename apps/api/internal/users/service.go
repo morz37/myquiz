@@ -16,8 +16,9 @@ import (
 
 // Sentinel errors returned by the service.
 var (
-	ErrEmailTaken         = errors.New("email already taken")
+	ErrUsernameTaken      = errors.New("username already taken")
 	ErrInvalidCredentials = errors.New("invalid credentials")
+	ErrUserNotFound       = errors.New("user not found")
 )
 
 // Service implements host account operations on top of the user store.
@@ -33,16 +34,22 @@ func NewService(store *Store, secret []byte, tokenTTL time.Duration) *Service {
 }
 
 // Register creates a host account and returns it along with a fresh session token.
-func (s *Service) Register(ctx context.Context, email, password, displayName string) (User, string, error) {
+func (s *Service) Register(ctx context.Context, username, password, displayName string) (User, string, error) {
 	hash, err := auth.HashPassword(password)
 	if err != nil {
 		return User{}, "", fmt.Errorf("hash password: %w", err)
 	}
 
-	user, err := s.store.CreateUser(ctx, uuid.NewString(), NormalizeEmail(email), hash, strings.TrimSpace(displayName))
+	name := NormalizeUsername(username)
+	display := strings.TrimSpace(displayName)
+	if display == "" {
+		display = name
+	}
+
+	user, err := s.store.CreateUser(ctx, uuid.NewString(), name, hash, display)
 	if err != nil {
 		if isUniqueViolation(err) {
-			return User{}, "", ErrEmailTaken
+			return User{}, "", ErrUsernameTaken
 		}
 		return User{}, "", fmt.Errorf("create user: %w", err)
 	}
@@ -55,13 +62,13 @@ func (s *Service) Register(ctx context.Context, email, password, displayName str
 }
 
 // Login verifies credentials and returns the user plus a fresh session token.
-func (s *Service) Login(ctx context.Context, email, password string) (User, string, error) {
-	user, err := s.store.GetUserByEmail(ctx, NormalizeEmail(email))
+func (s *Service) Login(ctx context.Context, username, password string) (User, string, error) {
+	user, err := s.store.GetUserByUsername(ctx, NormalizeUsername(username))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, "", ErrInvalidCredentials
 		}
-		return User{}, "", fmt.Errorf("get user by email: %w", err)
+		return User{}, "", fmt.Errorf("get user by username: %w", err)
 	}
 
 	ok, err := auth.VerifyPassword(user.PasswordHash, password)
@@ -77,6 +84,26 @@ func (s *Service) Login(ctx context.Context, email, password string) (User, stri
 		return User{}, "", err
 	}
 	return user, token, nil
+}
+
+// ResetPassword sets a new password for the account with the given username.
+func (s *Service) ResetPassword(ctx context.Context, username, newPassword string) error {
+	user, err := s.store.GetUserByUsername(ctx, NormalizeUsername(username))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrUserNotFound
+		}
+		return fmt.Errorf("get user by username: %w", err)
+	}
+
+	hash, err := auth.HashPassword(newPassword)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+	if _, err := s.store.UpdateProfile(ctx, user.ID, user.DisplayName, &hash); err != nil {
+		return fmt.Errorf("update password: %w", err)
+	}
+	return nil
 }
 
 // ByID loads a host user by id.
@@ -101,9 +128,10 @@ func (s *Service) issue(userID string) (string, error) {
 	return auth.IssueHostToken(userID, s.secret, s.tokenTTL)
 }
 
-// NormalizeEmail lowercases and trims an email for storage and lookup.
-func NormalizeEmail(email string) string {
-	return strings.ToLower(strings.TrimSpace(email))
+// NormalizeUsername trims a username for storage and lookup. Matching is
+// case-insensitive (see the lower(username) unique index).
+func NormalizeUsername(username string) string {
+	return strings.TrimSpace(username)
 }
 
 func isUniqueViolation(err error) bool {

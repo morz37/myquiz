@@ -3,14 +3,14 @@
 
 CREATE TABLE IF NOT EXISTS users (
     id            TEXT PRIMARY KEY,
-    email         TEXT NOT NULL,
+    username      TEXT NOT NULL,
     password_hash TEXT NOT NULL,
     display_name  TEXT NOT NULL,
+    -- Legacy column kept for databases created before username-based login.
+    email         TEXT NOT NULL DEFAULT '',
     created_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-
-CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uniq ON users (lower(email));
 
 CREATE TABLE IF NOT EXISTS quizzes (
     id                   TEXT PRIMARY KEY,
@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS quizzes (
     answer_time_limit_s  INTEGER NOT NULL DEFAULT 0,
     default_points       INTEGER NOT NULL DEFAULT 1000,
     show_scores          BOOLEAN NOT NULL DEFAULT 1,
+    correct_sound_media_id TEXT REFERENCES media_objects(id) ON DELETE SET NULL,
+    wrong_sound_media_id   TEXT REFERENCES media_objects(id) ON DELETE SET NULL,
     created_at           TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at           TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

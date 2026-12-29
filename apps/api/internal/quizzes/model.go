@@ -31,17 +31,21 @@ const (
 
 // Quiz is a host-owned quiz.
 type Quiz struct {
-	ID                string    `json:"id"`
-	OwnerID           string    `json:"owner_id"`
-	Title             string    `json:"title"`
-	Description       string    `json:"description"`
-	DefaultTimeLimitS int32     `json:"default_time_limit_s"`
-	AnswerTimeLimitS  int32     `json:"answer_time_limit_s"`
-	DefaultPoints     int32     `json:"default_points"`
-	ShowScores        bool      `json:"show_scores"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
-	QuestionCount     int64     `json:"question_count"`
+	ID                  string    `json:"id"`
+	OwnerID             string    `json:"owner_id"`
+	Title               string    `json:"title"`
+	Description         string    `json:"description"`
+	DefaultTimeLimitS   int32     `json:"default_time_limit_s"`
+	AnswerTimeLimitS    int32     `json:"answer_time_limit_s"`
+	DefaultPoints       int32     `json:"default_points"`
+	ShowScores          bool      `json:"show_scores"`
+	CorrectSoundMediaID *string   `json:"correct_sound_media_id"`
+	WrongSoundMediaID   *string   `json:"wrong_sound_media_id"`
+	CorrectSoundURL     *string   `json:"correct_sound_url"`
+	WrongSoundURL       *string   `json:"wrong_sound_url"`
+	CreatedAt           time.Time `json:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at"`
+	QuestionCount       int64     `json:"question_count"`
 }
 
 // Round is a game round with its settings and categories (rows).
@@ -110,12 +114,14 @@ type QuizDetail struct {
 
 // QuizInput is the payload for creating or updating a quiz.
 type QuizInput struct {
-	Title             string
-	Description       string
-	DefaultTimeLimitS int32
-	AnswerTimeLimitS  int32
-	DefaultPoints     int32
-	ShowScores        bool
+	Title               string
+	Description         string
+	DefaultTimeLimitS   int32
+	AnswerTimeLimitS    int32
+	DefaultPoints       int32
+	ShowScores          bool
+	CorrectSoundMediaID *string
+	WrongSoundMediaID   *string
 }
 
 // RoundInput is the payload for creating or updating a round.

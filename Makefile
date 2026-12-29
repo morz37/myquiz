@@ -13,7 +13,7 @@ api:
 	cd $(API_DIR) && go run ./cmd/api
 
 web:
-	cd $(WEB_DIR) && NEXT_PUBLIC_API_ORIGIN=http://localhost:8080 npm run dev
+	cd $(WEB_DIR) && PORT=3000 NEXT_PUBLIC_API_ORIGIN=http://localhost:8080 npm run dev
 
 # Builds the static frontend export and copies it into the Go module so it is
 # embedded into the API binary.

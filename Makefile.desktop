@@ -1,0 +1,60 @@
+# Makefile.desktop — сборка macOS-приложения myquiz (.app и .dmg).
+# Отдельный файл, основной Makefile не трогает.
+#
+#   make -f Makefile.desktop app     # только готовый .app (быстро, без DMG)
+#   make -f Makefile.desktop dmg     # только .dmg
+#   make -f Makefile.desktop all     # и .app, и .dmg
+#   make -f Makefile.desktop run     # собрать .app и запустить
+#   make -f Makefile.desktop clean   # удалить артефакты сборки
+
+SHELL := /bin/bash
+
+API_DIR     := apps/api
+WEB_DIR     := apps/web
+DESKTOP_DIR := apps/desktop
+EMBED_DIR   := $(API_DIR)/internal/web/dist
+RES_DIR     := $(DESKTOP_DIR)/resources
+DIST_DIR    := $(DESKTOP_DIR)/dist
+
+.PHONY: all app dmg run clean deps web-export sidecar
+
+all: app dmg
+
+# Зависимости фронта и десктопа (идемпотентно).
+deps:
+	cd $(WEB_DIR) && npm install
+	cd $(DESKTOP_DIR) && npm install
+
+# 1+2) Собрать static-export фронта и вшить его в Go (go:embed).
+web-export:
+	cd $(WEB_DIR) && npm run build
+	rm -rf $(EMBED_DIR) && mkdir -p $(EMBED_DIR)
+	cp -R $(WEB_DIR)/out/. $(EMBED_DIR)/
+	touch $(EMBED_DIR)/.gitkeep
+
+# 3) Универсальный Go-sidecar (arm64 + x86_64).
+sidecar:
+	mkdir -p $(RES_DIR)
+	cd $(API_DIR) && GOARCH=arm64 go build -o ../desktop/resources/myquiz-api-arm64 ./cmd/api
+	cd $(API_DIR) && GOARCH=amd64 go build -o ../desktop/resources/myquiz-api-amd64 ./cmd/api
+	lipo -create -output $(RES_DIR)/myquiz-api $(RES_DIR)/myquiz-api-arm64 $(RES_DIR)/myquiz-api-amd64
+	rm -f $(RES_DIR)/myquiz-api-arm64 $(RES_DIR)/myquiz-api-amd64
+
+# 4a) Только .app (electron-builder --dir, быстро и без DMG).
+app: deps web-export sidecar
+	cd $(DESKTOP_DIR) && npm run pack
+	@echo "Готовый .app:"; ls -d $(DIST_DIR)/mac*/myquiz.app
+
+# 4b) .dmg (внутри него .app тоже есть).
+dmg: deps web-export sidecar
+	cd $(DESKTOP_DIR) && npm run dmg
+	@echo "Готовый .dmg:"; ls -1 $(DIST_DIR)/*.dmg
+
+# Собрать .app и сразу открыть его.
+run: app
+	@APP=$$(ls -d $(DIST_DIR)/mac*/myquiz.app 2>/dev/null | head -1); \
+	if [ -z "$$APP" ]; then echo "app не найден"; exit 1; fi; \
+	echo "Запускаю $$APP"; open "$$APP"
+
+clean:
+	rm -rf $(DIST_DIR) $(RES_DIR) $(EMBED_DIR) $(WEB_DIR)/out

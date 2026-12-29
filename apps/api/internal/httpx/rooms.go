@@ -186,6 +186,11 @@ type roomThemeRequest struct {
 	Theme string `json:"theme"`
 }
 
+type roomScoreRequest struct {
+	ParticipantID string `json:"participant_id"`
+	Score         int32  `json:"score"`
+}
+
 // Start handles POST /api/v1/rooms/{code}/start (host).
 func (h *RoomHandler) Start(w http.ResponseWriter, r *http.Request) {
 	room, ok := h.ownedRoom(w, r)
@@ -406,6 +411,31 @@ func (h *RoomHandler) SetTheme(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.hub.SetTheme(r.Context(), room, req.Theme); err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	JSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// SetScore handles POST /api/v1/rooms/{code}/score (host) — set a player's points.
+func (h *RoomHandler) SetScore(w http.ResponseWriter, r *http.Request) {
+	room, ok := h.ownedRoom(w, r)
+	if !ok {
+		return
+	}
+	var req roomScoreRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.ParticipantID == "" {
+		Error(w, http.StatusUnprocessableEntity, "validation_error", "participant_id is required")
+		return
+	}
+	if err := h.hub.SetScore(r.Context(), room, req.ParticipantID, req.Score); err != nil {
+		if errors.Is(err, rooms.ErrNotInGame) {
+			Error(w, http.StatusNotFound, "participant_not_found", "participant not found")
+			return
+		}
 		writeRoomError(w, err)
 		return
 	}

@@ -106,7 +106,12 @@ type QuizSettingsPatch = {
   default_time_limit_s?: number;
   answer_time_limit_s?: number;
   show_scores?: boolean;
+  correct_sound_media_id?: string | null;
+  wrong_sound_media_id?: string | null;
 };
+
+/** Which answer-button sound a slot edits. */
+type SoundTarget = "correct" | "wrong";
 
 function TabButton({
   active,
@@ -242,18 +247,111 @@ function Editor({ detail }: { detail: QuizDetail }) {
   const [answerTime, setAnswerTime] = useState(detail.answer_time_limit_s);
   const [showScores, setShowScores] = useState(detail.show_scores);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const savedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const upload = useUploadMedia();
+  const [correctSound, setCorrectSound] = useState<MediaSlot>(() =>
+    mediaSlotFromQuestion(detail.correct_sound_media_id, detail.correct_sound_url),
+  );
+  const [wrongSound, setWrongSound] = useState<MediaSlot>(() =>
+    mediaSlotFromQuestion(detail.wrong_sound_media_id, detail.wrong_sound_url),
+  );
+  const [soundAudioFile, setSoundAudioFile] = useState<File | null>(null);
+  const [soundError, setSoundError] = useState<string | null>(null);
+  const soundInputBase = useId();
+  const correctInputId = `${soundInputBase}-correct`;
+  const wrongInputId = `${soundInputBase}-wrong`;
+  const soundTargetRef = useRef<SoundTarget>("correct");
 
   const saving = updateQuiz.isPending;
 
   function persist(patch: QuizSettingsPatch = {}) {
-    updateQuiz.mutate({
-      title: patch.title ?? title,
-      description: patch.description ?? description,
-      default_time_limit_s: patch.default_time_limit_s ?? timeLimit,
-      answer_time_limit_s: patch.answer_time_limit_s ?? answerTime,
-      default_points: detail.default_points,
-      show_scores: patch.show_scores ?? showScores,
-    });
+    updateQuiz.mutate(
+      {
+        title: patch.title ?? title,
+        description: patch.description ?? description,
+        default_time_limit_s: patch.default_time_limit_s ?? timeLimit,
+        answer_time_limit_s: patch.answer_time_limit_s ?? answerTime,
+        default_points: detail.default_points,
+        show_scores: patch.show_scores ?? showScores,
+        correct_sound_media_id:
+          patch.correct_sound_media_id !== undefined ? patch.correct_sound_media_id : correctSound.id,
+        wrong_sound_media_id:
+          patch.wrong_sound_media_id !== undefined ? patch.wrong_sound_media_id : wrongSound.id,
+      },
+      {
+        onSuccess: () => {
+          setSaved(true);
+          if (savedTimer.current) clearTimeout(savedTimer.current);
+          savedTimer.current = setTimeout(() => setSaved(false), 2500);
+        },
+      },
+    );
+  }
+
+  useEffect(() => {
+    return () => {
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+    };
+  }, []);
+
+  function handleSoundFile(file: File, target: SoundTarget) {
+    soundTargetRef.current = target;
+    const invalid = validateMediaFile(file);
+    if (invalid) {
+      setSoundError(invalid);
+      return;
+    }
+    if (mediaKindOf(file) !== "audio") {
+      setSoundError("Звук кнопки должен быть аудиофайлом (MP3, M4A, WAV и другие).");
+      return;
+    }
+    setSoundError(null);
+    setSoundAudioFile(file);
+  }
+
+  function onSoundFileFor(e: React.ChangeEvent<HTMLInputElement>, target: SoundTarget) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) handleSoundFile(file, target);
+  }
+
+  async function applySoundFragment(fragment: AudioFragment) {
+    const target = soundTargetRef.current;
+    setSoundError(null);
+    try {
+      const uploaded = await upload.mutateAsync({ blob: fragment.blob, name: fragment.name });
+      const slot: MediaSlot = {
+        id: uploaded.id,
+        url: uploaded.url,
+        blob: null,
+        name: fragment.name,
+        preview: null,
+        kind: "audio",
+      };
+      if (target === "wrong") {
+        setWrongSound(slot);
+        persist({ wrong_sound_media_id: uploaded.id });
+      } else {
+        setCorrectSound(slot);
+        persist({ correct_sound_media_id: uploaded.id });
+      }
+    } catch (err) {
+      setSoundError(err instanceof Error ? err.message : "Не удалось загрузить звук");
+    } finally {
+      setSoundAudioFile(null);
+    }
+  }
+
+  function clearSound(target: SoundTarget) {
+    if (target === "wrong") {
+      setWrongSound(emptyMediaSlot());
+      persist({ wrong_sound_media_id: null });
+    } else {
+      setCorrectSound(emptyMediaSlot());
+      persist({ correct_sound_media_id: null });
+    }
   }
 
   useEffect(() => {
@@ -317,8 +415,8 @@ function Editor({ detail }: { detail: QuizDetail }) {
           placeholder="Название квиза"
           className="min-w-40 flex-1 rounded-xl border border-transparent bg-transparent px-2 py-1.5 text-lg font-semibold outline-none hover:border-white/10 focus:border-indigo-400/60"
         />
-        {saving || updateQuiz.isSuccess ? (
-          <span className="hidden items-center gap-2 text-xs text-white/50 sm:flex">
+        {saving || saved ? (
+          <span className="flex items-center gap-2 text-xs text-emerald-300">
             <span className="h-2 w-2 rounded-full bg-emerald-400" />
             {saving ? "Сохранение…" : "Сохранено"}
           </span>
@@ -445,6 +543,64 @@ function Editor({ detail }: { detail: QuizDetail }) {
               Показывать общий рейтинг игрокам во время игры
             </label>
           </div>
+
+          <div className="border-t border-white/10 pt-4">
+            <p className="text-sm font-semibold text-white/85">
+              Звуки кнопок «Правильно» и «Неправильно»
+            </p>
+            <p className="mt-1 text-xs text-white/45">
+              Короткие звуки до 3 секунд, которые прозвучат на общем экране, когда ведущий отметит ответ.
+            </p>
+            <div className="mt-3 grid gap-4 sm:grid-cols-2">
+              <div>
+                <p className="text-sm text-white/80">Правильно</p>
+                <MediaZone
+                  slot={correctSound}
+                  emptyHint="Добавьте звук для правильного ответа (до 3 с)"
+                  inputId={correctInputId}
+                  onDropFile={(file) => handleSoundFile(file, "correct")}
+                  onClear={() => clearSound("correct")}
+                />
+              </div>
+              <div>
+                <p className="text-sm text-white/80">Неправильно</p>
+                <MediaZone
+                  slot={wrongSound}
+                  emptyHint="Добавьте звук для неправильного ответа (до 3 с)"
+                  inputId={wrongInputId}
+                  onDropFile={(file) => handleSoundFile(file, "wrong")}
+                  onClear={() => clearSound("wrong")}
+                />
+              </div>
+            </div>
+            {soundError && <p className="mt-2 text-sm text-red-400">{soundError}</p>}
+          </div>
+
+          <input
+            id={correctInputId}
+            type="file"
+            accept="audio/*"
+            className="sr-only"
+            onChange={(e) => onSoundFileFor(e, "correct")}
+          />
+          <input
+            id={wrongInputId}
+            type="file"
+            accept="audio/*"
+            className="sr-only"
+            onChange={(e) => onSoundFileFor(e, "wrong")}
+          />
+          {soundAudioFile && (
+            <AudioEditorModal
+              file={soundAudioFile}
+              allowAnswer={false}
+              maxDuration={3}
+              title="Звук кнопки"
+              applyLabel="Сохранить звук"
+              onApply={(_target, fragment) => void applySoundFragment(fragment)}
+              onClose={() => setSoundAudioFile(null)}
+            />
+          )}
         </section>
       ) : (
         <section className="flex flex-col gap-4">
@@ -1113,13 +1269,15 @@ const mediaHint = "Перетащите сюда фото, видео или м�
 function MediaZone({
   slot,
   emptyHint,
-  onPick,
+  inputId,
   onDropFile,
   onClear,
 }: {
   slot: MediaSlot;
   emptyHint: string;
-  onPick: () => void;
+  /** Id of the file input this zone opens. A native <label> trigger is used so
+   *  the file dialog opens reliably in Safari too. */
+  inputId: string;
   onDropFile: (file: File) => void;
   onClear: () => void;
 }) {
@@ -1145,13 +1303,12 @@ function MediaZone({
         const file = e.dataTransfer.files?.[0];
         if (file) onDropFile(file);
       }}
-      onClick={preview ? undefined : onPick}
       className={`mt-2 rounded-xl border p-2 transition ${
         over
           ? "border-indigo-400/80 bg-indigo-500/10"
           : preview
             ? "border-white/10 bg-black/20"
-            : "cursor-pointer border-dashed border-white/15 bg-black/20 hover:border-indigo-400/40"
+            : "border-dashed border-white/15 bg-black/20 hover:border-indigo-400/40"
       }`}
     >
       {preview ? (
@@ -1169,20 +1326,12 @@ function MediaZone({
                 загрузится при сохранении
               </span>
             )}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onPick();
-              }}
-              className={`shrink-0 ${btn}`}
-            >
+            <label htmlFor={inputId} className={`shrink-0 cursor-pointer ${btn}`}>
               Заменить
-            </button>
+            </label>
             <button
               type="button"
-              onClick={async (e) => {
-                e.stopPropagation();
+              onClick={async () => {
                 const ok = await confirmAction({
                   title: "Удалить файл?",
                   description: "Файл будет удалён из вопроса.",
@@ -1197,7 +1346,9 @@ function MediaZone({
           </div>
         </>
       ) : (
-        <p className="py-2 text-center text-xs text-white/40">{emptyHint}</p>
+        <label htmlFor={inputId} className="block cursor-pointer py-2 text-center text-xs text-white/40">
+          {emptyHint}
+        </label>
       )}
     </div>
   );
@@ -1229,8 +1380,9 @@ function QuestionPanel({
   const [audioFile, setAudioFile] = useState<File | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const pickTarget = useRef<MediaTarget>("question");
+  const fileInputBase = useId();
+  const questionInputId = `${fileInputBase}-question`;
+  const answerInputId = `${fileInputBase}-answer`;
 
   const savingNow = saving || busy;
 
@@ -1238,9 +1390,10 @@ function QuestionPanel({
     onChange(target === "question" ? { questionMedia: slot } : { answerMedia: slot });
   }
 
-  function pickFile(target: MediaTarget) {
-    pickTarget.current = target;
-    fileInputRef.current?.click();
+  function onFileFor(e: React.ChangeEvent<HTMLInputElement>, target: MediaTarget) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) handleFile(file, target);
   }
 
   function handleFile(file: File, target: MediaTarget) {
@@ -1271,12 +1424,6 @@ function QuestionPanel({
       preview: URL.createObjectURL(file),
       kind: mediaKindOf(file),
     });
-  }
-
-  function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (file) handleFile(file, pickTarget.current);
   }
 
   function applyCrop(blob: Blob, ext: string) {
@@ -1391,7 +1538,7 @@ function QuestionPanel({
           <MediaZone
             slot={draft.questionMedia}
             emptyHint={mediaHint}
-            onPick={() => pickFile("question")}
+            inputId={questionInputId}
             onDropFile={(file) => handleFile(file, "question")}
             onClear={() => setSlot("question", emptyMediaSlot())}
           />
@@ -1447,7 +1594,7 @@ function QuestionPanel({
                 <MediaZone
                   slot={draft.answerMedia}
                   emptyHint={`Файл ответа: перетащите фото, видео или музыку сюда — или нажмите «Добавить файл»`}
-                  onPick={() => pickFile("answer")}
+                  inputId={answerInputId}
                   onDropFile={(file) => handleFile(file, "answer")}
                   onClear={() => setSlot("answer", emptyMediaSlot())}
                 />
@@ -1474,7 +1621,20 @@ function QuestionPanel({
         </button>
       </div>
 
-      <input ref={fileInputRef} type="file" accept="image/*,video/*,audio/*" className="hidden" onChange={onFile} />
+      <input
+        id={questionInputId}
+        type="file"
+        accept="image/*,video/*,audio/*"
+        className="sr-only"
+        onChange={(e) => onFileFor(e, "question")}
+      />
+      <input
+        id={answerInputId}
+        type="file"
+        accept="image/*,video/*,audio/*"
+        className="sr-only"
+        onChange={(e) => onFileFor(e, "answer")}
+      />
       {crop && (
         <ImageCropModal
           src={crop.src}

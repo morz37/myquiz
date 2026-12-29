@@ -351,6 +351,29 @@ func (s *Store) AddScore(ctx context.Context, participantID string, delta int32)
 	return score, nil
 }
 
+// SetScore sets a participant's score to an absolute value, scoped to a room.
+// It returns ErrNotInGame when the participant does not belong to the room.
+func (s *Store) SetScore(ctx context.Context, participantID, roomID string, score int32) error {
+	query, args, err := psql.
+		Update("participants").
+		Set("score", score).
+		Set("last_seen_at", sq.Expr("CURRENT_TIMESTAMP")).
+		Where("id = ?", participantID).
+		Where("room_id = ?", roomID).
+		ToSql()
+	if err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	if db.Affected(tag) == 0 {
+		return ErrNotInGame
+	}
+	return nil
+}
+
 // ListByHost returns all rooms owned by a host, newest first.
 func (s *Store) ListByHost(ctx context.Context, hostID string) ([]HostRoomSummary, error) {
 	query, args, err := psql.

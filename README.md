@@ -170,8 +170,8 @@ myquiz/
 
 Схема описанa в `apps/api/internal/db/schema.sql` и применяется идемпотентно при старте. Таблицы:
 
-- **users** — хосты: `id`, `email`, `password_hash`, `display_name`, `created_at`, `updated_at`. Уникальный индекс на `lower(email)`.
-- **quizzes** — квизы хоста: `owner_id`, `title`, `description`, `default_time_limit_s`, `default_points`, `show_scores` (показывать ли рейтинг игрокам).
+- **users** — хосты: `id`, `username` (ник, вход по нему), `password_hash`, `display_name`, `created_at`, `updated_at`, а также легаси-колонка `email` (не используется). Уникальный индекс на `lower(username)`.
+- **quizzes** — квизы хоста: `owner_id`, `title`, `description`, `default_time_limit_s`, `default_points`, `show_scores` (показывать ли рейтинг игрокам), `correct_sound_media_id`/`wrong_sound_media_id` (короткие звуки для кнопок «Правильно»/«Неправильно», играют на общем экране).
 - **rounds** — раунды: `type` (`svoya`/`choice`/`text`), `title`, `host_comment`, `negative_on_wrong`, `answer_mode` (`voice`/`text`), `first_value`, `value_step`, `column_count`, `timer_enabled`, `question_display` (`text`/`category_value`), `host_picks_responder`, `position`.
 - **categories** — категории (строки доски) внутри раунда: `round_id`, `title`, `host_comment`, `position`.
 - **questions** — вопросы: `category_id`, `column_index` (колонка=балл для svoya), `question_text`, `answer_text`, `question_media_id`/`answer_media_id` (ссылки на `media_objects`), `options` (TEXT с JSON — варианты для choice), `position`.
@@ -193,6 +193,7 @@ myquiz/
 
 **Auth (хост)**
 - `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`
+- `POST /api/v1/auth/reset-password` — сброс пароля по нику (без почты)
 - `GET /api/v1/me` — текущий хост
 
 **Квизы (хост, защищено `RequireHost`)**
@@ -233,6 +234,7 @@ myquiz/
   "status": "lobby|playing|finished",
   "quiz_title": "...",
   "show_scores": true,
+  "correct_sound_url": null, "wrong_sound_url": null,
   "round_type": "svoya|choice|text",
   "round_index": 0, "round_count": 2,
   "question_index": 0, "question_total": 5,
@@ -316,41 +318,25 @@ myquiz/
 
 ---
 
-## 12. Локальный запуск
+## 12. Запуск и сборка
 
 **Требования**: Go 1.27+, Node 20+. Docker/Postgres/MinIO/`goose` больше не нужны.
 
 ```bash
-# 1) окружение (опционально; всё имеет дефолты)
-cp .env.example .env
-
-# 2) зависимости API
-make tidy
-
-# 3) тестовый хост (test@local / test1234) — создаётся в локальной SQLite
-make seed
-
-# 4) запуск: API (8080) и web (3000)
-make api      # в отдельном терминале
-make web      # в отдельном терминале
-# или сразу оба:
+# разработка: API :8080 + web :3000 (или make api / make web по отдельности)
 make dev
+
+# приложение macOS: полная сборка .dmg
+make desktop      # → apps/desktop/dist/myquiz-<version>-arm64.dmg
 ```
 
-Открыть `http://localhost:3000`, войти как `test@local` / `test1234`, создать квиз, запустить комнату, открыть ссылку игрока во второй вкладке.
+Полный список команд — в разделе «Команды» ниже.
 
-### Сборка macOS-приложения
+Приложение для macOS — это один универсальный Go-бинарник (arm64+x86_64), который отдаёт и статический фронт, и API на одном origin. Данные: `~/Library/Application Support/myquiz` (`myquiz.db`, `media/`, `secrets.json`, `tls/` — локальный CA).
 
-```bash
-make desktop      # web-export + universal Go-sidecar + .dmg (без подписи)
-# результат: apps/desktop/dist/myquiz-0.1.0-arm64.dmg
-```
+**Подключение игроков.** Режим A (общий Wi-Fi): приложение показывает LAN-адрес, QR и `<hostname>.local`. Режим C (Mac как точка доступа): карточка «Подключение игроков» ведёт в macOS «Общий доступ к интернету» (нужны права админа); macOS требует источник раздачи, иначе проще хотспот с телефона (к нему подключаются и Mac, и игроки).
 
-Внутри `.app` один Go-бинарник (универсальный, arm64+x86_64) отдаёт и статический фронт, и API на одном порту. Данные — в `~/Library/Application Support/myquiz`: `myquiz.db`, `media/`, `secrets.json`, `tls/` (локальный CA).
-
-**Подключение игроков.** Режим A (общий Wi-Fi): приложение показывает LAN-адрес и QR, а также `<hostname>.local` для устройств Apple. Режим C (Mac как точка доступа): карточка «Подключение игроков» ведёт в macOS «Общий доступ к интернету» (нужны права администратора) и показывает, активна ли раздача. macOS требует источник для раздачи, поэтому либо подключайте Mac проводом/iPhone (тогда интернет у игроков сохраняется через NAT), либо, если интернета нет совсем, раздайте сеть с телефона-хотспота и подключите к ней Mac и игроков. У macOS нет публичного API для включения раздачи — приложение только ведёт по шагам и детектит результат.
-
-**HTTPS и камера.** Live-селфи требует secure context, поэтому приложение обслуживается по HTTPS с локальным CA. Игроки один раз устанавливают сертификат: откройте `http://<LAN-IP>:<порт+1>` и скачайте `ca.crt` (инструкции для iOS/Android на той же странице).
+**HTTPS и камера.** Live-селфи требует secure context, поэтому приложение работает по HTTPS с локальным CA. Игроки один раз ставят сертификат: `http://<LAN-IP>:<порт+1>` → `ca.crt`.
 
 ### Переменные окружения (`.env`)
 
@@ -370,9 +356,31 @@ make desktop      # web-export + universal Go-sidecar + .dmg (без подпи�
 | `MEDIA_PUBLIC_URL` | базовый URL раздачи медиа (по умолчанию `/api/v1/media`) |
 | `MEDIA_GC_INTERVAL` / `MEDIA_GC_GRACE` | период и «льготный» срок очистки непривязанных медиа |
 
-### Команды Makefile
+### Команды
 
-`make api` — запустить Go API; `make web` — `next dev` (с `NEXT_PUBLIC_API_ORIGIN` на :8080); `make dev` — оба; `make seed` — тестовый хост; `make web-export` — собрать статический фронт и встроить в Go; `make desktop-bin` — универсальный Go-sidecar; `make desktop` — полная сборка `.dmg`; `make tidy` — `go mod tidy`.
+Разработка — основной `Makefile`:
+
+| Команда | Что делает |
+|---|---|
+| `make dev` | API (`:8080`) + web (`:3000`) |
+| `make api` / `make web` | запустить по отдельности |
+| `make seed` | тестовый хост `test` / `test1234` |
+| `make tidy` | `go mod tidy` |
+
+Сборка macOS — основной `Makefile` и отдельный `Makefile.desktop`:
+
+| Команда | Что делает |
+|---|---|
+| `make desktop` | полная сборка: web-export → sidecar → `.dmg` |
+| `make web-export` | статический фронт → embed в Go |
+| `make desktop-bin` | универсальный Go-sidecar (arm64+x86_64) |
+| `make -f Makefile.desktop app` | готовый `.app` (быстро, без DMG) |
+| `make -f Makefile.desktop dmg` | только `.dmg` |
+| `make -f Makefile.desktop all` | и `.app`, и `.dmg` |
+| `make -f Makefile.desktop run` | собрать `.app` и открыть |
+| `make -f Makefile.desktop clean` | удалить артефакты |
+
+Артефакты: `apps/desktop/dist/myquiz-<version>-arm64.dmg`, `apps/desktop/dist/mac-arm64/myquiz.app`. Подпись/нотаризация выключены (локальная сборка).
 
 ---
 

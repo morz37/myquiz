@@ -124,7 +124,8 @@ func (s *Store) ListOrphans(ctx context.Context, grace time.Duration) ([]Object,
 		From("media_objects AS m").
 		Where("m.created_at < datetime('now', ?)", fmt.Sprintf("-%d seconds", int64(grace.Seconds()))).
 		Where("NOT EXISTS (SELECT 1 FROM questions q WHERE q.question_media_id = m.id OR q.answer_media_id = m.id)").
-		Where("NOT EXISTS (SELECT 1 FROM participants p WHERE p.avatar_media_id = m.id)")
+		Where("NOT EXISTS (SELECT 1 FROM participants p WHERE p.avatar_media_id = m.id)").
+		Where("NOT EXISTS (SELECT 1 FROM quizzes z WHERE z.correct_sound_media_id = m.id OR z.wrong_sound_media_id = m.id)")
 	return s.scanMany(ctx, sel)
 }
 

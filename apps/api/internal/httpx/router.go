@@ -78,6 +78,7 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *db.DB) http.Handler {
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Post("/auth/register", authHandler.Register)
 		r.Post("/auth/login", authHandler.Login)
+		r.Post("/auth/reset-password", authHandler.ResetPassword)
 		r.Post("/auth/logout", authHandler.Logout)
 
 		// Media is served publicly under unguessable keys, so it works for
@@ -143,6 +144,7 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *db.DB) http.Handler {
 			r.Post("/rooms/{code}/replay", roomHandler.Replay)
 			r.Post("/rooms/{code}/round", roomHandler.SetRound)
 			r.Post("/rooms/{code}/theme", roomHandler.SetTheme)
+			r.Post("/rooms/{code}/score", roomHandler.SetScore)
 			r.Post("/rooms/{code}/end", roomHandler.End)
 
 			r.Post("/uploads", uploadHandler.Media)

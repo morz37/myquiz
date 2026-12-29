@@ -131,6 +131,30 @@ body {
     0 0 18px rgba(255, 170, 60, 0.22);
 }
 
+/* Light theme: dark theme relies on translucent white text for secondary
+   copy; on a light background those become too faint, so map each opacity to a
+   darker warm gray with enough contrast. */
+[data-theme="light"] .text-white\/35,
+[data-theme="light"] .text-white\/40,
+[data-theme="light"] .text-white\/45,
+[data-theme="light"] .text-white\/50,
+[data-theme="light"] .text-white\/55 {
+  color: #6b5f48;
+}
+
+[data-theme="light"] .text-white\/60,
+[data-theme="light"] .text-white\/70,
+[data-theme="light"] .text-white\/75 {
+  color: #574c39;
+}
+
+[data-theme="light"] .text-white\/80,
+[data-theme="light"] .text-white\/85,
+[data-theme="light"] .text-white\/90,
+[data-theme="light"] .text-white\/95 {
+  color: #2b2418;
+}
+
 /* Darker semantic accents for readability on light backgrounds */
 [data-theme="light"] .text-red-300,
 [data-theme="light"] .text-red-400 {
@@ -205,6 +229,15 @@ body {
 [data-theme="light"] .text-amber-200,
 [data-theme="light"] .text-amber-300 {
   color: #b45309;
+}
+
+/* Amber warning copy with an opacity modifier (e.g. "HTTPS выключен…") */
+[data-theme="light"] .text-amber-300\/80 {
+  color: #92400e;
+}
+
+[data-theme="light"] .text-emerald-400 {
+  color: #047857;
 }
 
 [data-theme="light"] .bg-amber-400\/15 {
