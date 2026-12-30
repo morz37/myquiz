@@ -73,6 +73,9 @@ type ScoreEntry struct {
 	Nickname      string  `json:"nickname"`
 	Score         int32   `json:"score"`
 	AvatarURL     *string `json:"avatar_url"`
+	// Emojis is the player's card background (0..3 Unicode emojis); an empty
+	// slice means the default card.
+	Emojis []string `json:"emoji_bg"`
 }
 
 // BuzzEntry is a participant who pressed the answer button this attempt.

@@ -43,6 +43,7 @@ export type ScoreEntry = {
   nickname: string;
   score: number;
   avatar_url: string | null;
+  emoji_bg: string[];
 };
 
 export type BuzzEntry = { participant_id: string; nickname: string; reaction_ms: number };

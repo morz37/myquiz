@@ -102,6 +102,9 @@ CREATE TABLE IF NOT EXISTS participants (
     nickname        TEXT NOT NULL,
     score           INTEGER NOT NULL DEFAULT 0,
     avatar_media_id TEXT REFERENCES media_objects(id) ON DELETE SET NULL,
+    -- emoji_bg is a JSON array (max 3) of the player's Unicode emojis used to
+    -- pattern the answer result card. Empty array means the default card.
+    emoji_bg        TEXT NOT NULL DEFAULT '[]',
     joined_at       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_seen_at    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

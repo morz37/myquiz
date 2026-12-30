@@ -9,6 +9,8 @@
     rgba(9, 9, 14, 0.72);
   --glass-border: rgba(255, 255, 255, 0.1);
   --panel-bg: rgba(10, 10, 16, 0.95);
+  /* Scrim layered over the emoji card background for text contrast */
+  --emoji-veil: rgba(10, 10, 16, 0.66);
 }
 
 [data-theme="light"] {
@@ -20,6 +22,7 @@
   --glass-bg: rgba(255, 251, 242, 0.72);
   --glass-border: rgba(120, 90, 40, 0.16);
   --panel-bg: rgba(255, 252, 246, 0.98);
+  --emoji-veil: rgba(255, 252, 246, 0.72);
 }
 
 @theme inline {
@@ -109,6 +112,25 @@ body {
 /* Fixed dark scrim for modal overlays (kept dark in both themes) */
 .scrim {
   background-color: rgba(0, 0, 0, 0.7);
+}
+
+/* Emoji card background: fades in softly, no motion after that. */
+@keyframes emoji-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.emoji-bg {
+  animation: emoji-fade 0.6s ease both;
+}
+
+/* Contrast layer drawn on top of the emoji pattern (below the card content). */
+.emoji-veil {
+  background: var(--emoji-veil);
 }
 
 .accent-solid {

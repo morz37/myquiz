@@ -162,6 +162,7 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *db.DB) http.Handler {
 			r.Use(RequireParticipant(roomsSvc, []byte(cfg.ParticipantJWTSecret)))
 			r.Get("/me", roomHandler.Me)
 			r.Post("/avatar", roomHandler.Avatar)
+			r.Put("/emoji", roomHandler.UpdateEmojis)
 			r.Get("/ws", wsHandler.Participant)
 		})
 	})

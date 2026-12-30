@@ -570,7 +570,11 @@ func (r *Room) state(ctx context.Context, host bool) State {
 	if participants, err := r.hub.roomsStore.ListParticipants(dbctx, r.id); err == nil {
 		scores := make([]ScoreEntry, 0, len(participants))
 		for _, p := range participants {
-			scores = append(scores, ScoreEntry{ParticipantID: p.ID, Nickname: p.Nickname, Score: p.Score, AvatarURL: p.AvatarURL})
+			emojis := p.Emojis
+			if emojis == nil {
+				emojis = []string{}
+			}
+			scores = append(scores, ScoreEntry{ParticipantID: p.ID, Nickname: p.Nickname, Score: p.Score, AvatarURL: p.AvatarURL, Emojis: emojis})
 		}
 		st.Scores = scores
 	}

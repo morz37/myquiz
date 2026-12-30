@@ -3,6 +3,7 @@ package rooms
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 
 	sq "github.com/Masterminds/squirrel"
@@ -15,7 +16,7 @@ var psql = sq.StatementBuilder.PlaceholderFormat(sq.Question)
 
 const (
 	roomColumns        = "id, code, quiz_id, host_id, status, round_index, current_question_index, created_at, started_at, ended_at"
-	participantColumns = "id, room_id, nickname, score, avatar_media_id, joined_at, last_seen_at"
+	participantColumns = "id, room_id, nickname, score, avatar_media_id, emoji_bg, joined_at, last_seen_at"
 )
 
 // Store persists rooms and participants using squirrel-generated SQL.
@@ -148,11 +149,18 @@ func (s *Store) GetHostRoom(ctx context.Context, hostID, code string) (Room, err
 }
 
 // CreateParticipant inserts a participant into a room.
-func (s *Store) CreateParticipant(ctx context.Context, roomID, nickname string) (Participant, error) {
+func (s *Store) CreateParticipant(ctx context.Context, roomID, nickname string, emojis []string) (Participant, error) {
+	if emojis == nil {
+		emojis = []string{}
+	}
+	data, err := json.Marshal(emojis)
+	if err != nil {
+		return Participant{}, err
+	}
 	query, args, err := psql.
 		Insert("participants").
-		Columns("id", "room_id", "nickname").
-		Values(uuid.NewString(), roomID, nickname).
+		Columns("id", "room_id", "nickname", "emoji_bg").
+		Values(uuid.NewString(), roomID, nickname, string(data)).
 		Suffix("RETURNING " + participantColumns).
 		ToSql()
 	if err != nil {
@@ -431,10 +439,67 @@ func scanRoom(row db.Row) (Room, error) {
 
 func scanParticipant(row db.Row) (Participant, error) {
 	var p Participant
+	var emojiRaw string
 	err := row.Scan(
-		&p.ID, &p.RoomID, &p.Nickname, &p.Score, &p.AvatarMediaID, &p.JoinedAt, &p.LastSeenAt,
+		&p.ID, &p.RoomID, &p.Nickname, &p.Score, &p.AvatarMediaID, &emojiRaw, &p.JoinedAt, &p.LastSeenAt,
 	)
-	return p, err
+	if err != nil {
+		return Participant{}, err
+	}
+	p.Emojis = parseEmojis(emojiRaw)
+	return p, nil
+}
+
+// parseEmojis decodes the stored emoji_bg JSON. A missing or malformed value
+// yields an empty (never nil) slice so clients can rely on it being present.
+func parseEmojis(raw string) []string {
+	if raw == "" {
+		return []string{}
+	}
+	var list []string
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return []string{}
+	}
+	if list == nil {
+		return []string{}
+	}
+	out := make([]string, 0, len(list))
+	for _, e := range list {
+		if e != "" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// SetParticipantEmojis stores a participant's card background emojis (max 3),
+// scoped to the room so one room cannot change another's participant.
+func (s *Store) SetParticipantEmojis(ctx context.Context, id, roomID string, emojis []string) error {
+	if emojis == nil {
+		emojis = []string{}
+	}
+	data, err := json.Marshal(emojis)
+	if err != nil {
+		return err
+	}
+	query, args, err := psql.
+		Update("participants").
+		Set("emoji_bg", string(data)).
+		Set("last_seen_at", sq.Expr("CURRENT_TIMESTAMP")).
+		Where("id = ?", id).
+		Where("room_id = ?", roomID).
+		ToSql()
+	if err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	if db.Affected(tag) == 0 {
+		return ErrNotInGame
+	}
+	return nil
 }
 
 // SetParticipantAvatar stores the participant's avatar media object id.

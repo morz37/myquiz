@@ -21,6 +21,7 @@ export type Participant = {
   nickname: string;
   score: number;
   avatar_url: string | null;
+  emoji_bg: string[];
   joined_at: string;
   last_seen_at: string;
 };
@@ -91,9 +92,10 @@ export function useRoomInfo(code: string) {
 export function useJoin(code: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (nickname: string) =>
+    mutationFn: (input: { nickname: string; emojis?: string[] }) =>
       api.post<{ participant: Participant; room_status: string }>(`/api/v1/r/${code}/join`, {
-        nickname,
+        nickname: input.nickname,
+        emoji_bg: input.emojis ?? [],
       }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["participantMe", code] }),
   });
@@ -119,8 +121,16 @@ export function useParticipantMe(code: string) {
   });
 }
 
-export function useUploadAvatar(code: string) {
+export function useUpdateEmojis(code: string) {
   const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (emojis: string[]) =>
+      api.put<{ participant: Participant }>(`/api/v1/r/${code}/emoji`, { emoji_bg: emojis }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["participantMe", code] }),
+  });
+}
+
+export function useUploadAvatar(code: string) {  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (file: Blob) => {
       const form = new FormData();

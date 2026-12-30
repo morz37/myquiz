@@ -58,6 +58,7 @@ var columnMigrations = []struct{ table, column, ddl string }{
 	{"quizzes", "correct_sound_media_id", "correct_sound_media_id TEXT REFERENCES media_objects(id) ON DELETE SET NULL"},
 	{"quizzes", "wrong_sound_media_id", "wrong_sound_media_id TEXT REFERENCES media_objects(id) ON DELETE SET NULL"},
 	{"users", "username", "username TEXT NOT NULL DEFAULT ''"},
+	{"participants", "emoji_bg", "emoji_bg TEXT NOT NULL DEFAULT '[]'"},
 }
 
 // postMigrations run after the columns above exist. They are idempotent and

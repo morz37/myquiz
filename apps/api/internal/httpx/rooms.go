@@ -99,7 +99,8 @@ type createRoomRequest struct {
 }
 
 type joinRequest struct {
-	Nickname string `json:"nickname"`
+	Nickname string   `json:"nickname"`
+	EmojiBG  []string `json:"emoji_bg"`
 }
 
 // List handles GET /api/v1/rooms (host) — the host's room history.
@@ -497,7 +498,7 @@ func (h *RoomHandler) Join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	room, participant, token, err := h.svc.Join(r.Context(), code, req.Nickname)
+	room, participant, token, err := h.svc.Join(r.Context(), code, req.Nickname, req.EmojiBG)
 	if err != nil {
 		writeRoomError(w, err)
 		return
@@ -528,6 +529,44 @@ func (h *RoomHandler) Me(w http.ResponseWriter, r *http.Request) {
 		"participant": participant,
 		"room_status": room.Status,
 	})
+}
+
+type participantEmojiRequest struct {
+	EmojiBG []string `json:"emoji_bg"`
+}
+
+// UpdateEmojis handles PUT /r/{code}/emoji — the player's card background
+// (up to 3 Unicode emojis). The update is broadcast so every screen renders
+// the right pattern when this player answers.
+func (h *RoomHandler) UpdateEmojis(w http.ResponseWriter, r *http.Request) {
+	participant, ok := ParticipantFromContext(r.Context())
+	if !ok {
+		Error(w, http.StatusUnauthorized, "not_in_game", "you are not in this game")
+		return
+	}
+	room, ok := RoomFromContext(r.Context())
+	if !ok {
+		Error(w, http.StatusUnauthorized, "not_in_game", "you are not in this game")
+		return
+	}
+
+	var req participantEmojiRequest
+	if !decode(w, r, &req) {
+		return
+	}
+
+	emojis, err := h.svc.SetEmojis(r.Context(), participant.ID, room.ID, req.EmojiBG)
+	if err != nil {
+		writeRoomError(w, err)
+		return
+	}
+	participant.Emojis = emojis
+
+	if err := h.hub.Notify(r.Context(), room); err != nil {
+		h.hub.LogError("notify emoji", err)
+	}
+
+	JSON(w, http.StatusOK, map[string]any{"participant": participant})
 }
 
 // RequireParticipant authenticates a participant from the per-room cookie.

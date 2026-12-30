@@ -9,6 +9,7 @@ import { useMe } from "@/lib/auth";
 import { type GameState, formatReaction, useGameSocket } from "@/lib/game";
 import { Countdown } from "@/components/countdown";
 import { StageMedia, type StageMode } from "@/components/media-stage";
+import { EmojiBackground } from "@/components/emoji-background";
 import { mediaKindFromUrl } from "@/lib/uploads";
 
 /** True when the current question or answer already carries audio/video sound. */
@@ -107,6 +108,8 @@ function Route() {
   const c = state?.current ?? null;
   const buzzer = state?.buzzed[0];
   const buzzerScore = buzzer ? state?.scores.find((s) => s.participant_id === buzzer.participant_id) : undefined;
+  // The result card uses the answering player's own emoji background, if any.
+  const cardEmojis = buzzer ? buzzerScore?.emoji_bg ?? [] : [];
   const showModal =
     Boolean(c) &&
     (phase === "playing" ||
@@ -246,12 +249,22 @@ function Route() {
 
       {showModal && c && (
         <div className="scrim fixed inset-0 z-40 flex items-center justify-center p-8">
-          <div className="question-modal panel flex h-[80vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/10 p-8 text-center shadow-2xl backdrop-blur-xl">
-            <p className="shrink-0 text-lg text-white/50">
+          <div className="question-modal panel relative flex h-[80vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/10 p-8 text-center shadow-2xl backdrop-blur-xl">
+            {cardEmojis.length > 0 && (
+              <>
+                <EmojiBackground
+                  key={`${buzzer?.participant_id ?? ""}-${cardEmojis.join("")}`}
+                  emojis={cardEmojis}
+                  seedKey={buzzer?.participant_id ?? ""}
+                />
+                <div className="emoji-veil pointer-events-none absolute inset-0" />
+              </>
+            )}
+            <p className="relative z-10 shrink-0 text-lg text-white/50">
               {c.category_title} · {c.value}
             </p>
 
-            <div className="flex flex-1 flex-col items-center justify-center gap-6 overflow-auto">
+            <div className="relative z-10 flex flex-1 flex-col items-center justify-center gap-6 overflow-auto">
               {c.revealed ? (
                 <div className="answer-reveal flex w-full max-w-3xl flex-col items-center gap-4 rounded-3xl border border-emerald-400/40 bg-emerald-500/10 px-8 py-8 text-center">
                   <p className="text-sm text-emerald-200/80">Ответ</p>
