@@ -1,0 +1,118 @@
+name: Release
+
+# Собирает актуальный релиз .app/.dmg при влитии в основную ветку.
+# Версия вычисляется автоматически из тегов и Conventional Commits.
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine version
+        id: ver
+        run: |
+          set -euo pipefail
+          git fetch --tags --force >/dev/null 2>&1 || true
+          last_tag="$(git tag -l 'v*.*.*' --sort=-v:refname | head -n1)"
+
+          if [ -z "$last_tag" ]; then
+            version="0.1.0"
+            bump="initial"
+          else
+            msgs="$(git log --format=%s "${last_tag}..HEAD")"
+            bump="patch"
+            if echo "$msgs" | grep -qiE 'BREAKING CHANGE|^[a-zA-Z]+(\(.+\))?!:'; then
+              bump="major"
+            elif echo "$msgs" | grep -qiE '^feat(\(.+\))?:'; then
+              bump="minor"
+            fi
+            base="${last_tag#v}"
+            IFS=. read -r major minor patch <<< "$base"
+            case "$bump" in
+              major) major=$((major + 1)); minor=0; patch=0 ;;
+              minor) minor=$((minor + 1)); patch=0 ;;
+              patch) patch=$((patch + 1)) ;;
+            esac
+            version="${major}.${minor}.${patch}"
+          fi
+
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version (bump=$bump, last=$last_tag)"
+
+      - name: Guard (skip if tag exists)
+        id: guard
+        run: |
+          if git rev-parse "v${{ steps.ver.outputs.version }}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Тег v${{ steps.ver.outputs.version }} уже существует — пропускаем."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Go
+        if: steps.guard.outputs.exists == 'false'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/api/go.mod
+          cache-dependency-path: apps/api/go.sum
+
+      - name: Setup Node
+        if: steps.guard.outputs.exists == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Backend checks
+        if: steps.guard.outputs.exists == 'false'
+        working-directory: apps/api
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Install frontend deps
+        if: steps.guard.outputs.exists == 'false'
+        working-directory: apps/web
+        run: npm ci
+
+      - name: Build static frontend (embed into Go)
+        if: steps.guard.outputs.exists == 'false'
+        run: make web-export
+
+      - name: Build universal Go sidecar
+        if: steps.guard.outputs.exists == 'false'
+        run: make desktop-bin
+
+      - name: Build DMG
+        if: steps.guard.outputs.exists == 'false'
+        working-directory: apps/desktop
+        run: |
+          npm install
+          npm pkg set version=${{ steps.ver.outputs.version }}
+          npm run dmg -- --arm64 --x64 --publish never
+
+      - name: Publish release
+        if: steps.guard.outputs.exists == 'false'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: myquiz v${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: apps/desktop/dist/*.dmg
