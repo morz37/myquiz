@@ -1,0 +1,38 @@
+{
+  "name": "myquiz-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "author": "myquiz",
+  "description": "myquiz — local macOS app: host a quiz, players join over the local network",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --mac --dir",
+    "dmg": "electron-builder --mac"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "ai.myquiz.desktop",
+    "productName": "myquiz",
+    "asar": true,
+    "files": [
+      "main.js",
+      "preload.js",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/myquiz-api",
+        "to": "myquiz-api"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.entertainment",
+      "identity": null,
+      "target": ["dmg"]
+    }
+  }
+}
