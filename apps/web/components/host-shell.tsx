@@ -89,7 +89,7 @@ export function HostShell({
               <div className="panel absolute right-0 top-14 z-20 flex w-56 flex-col gap-1 rounded-3xl border border-white/10 p-2 shadow-2xl backdrop-blur-xl">
                 <div className="px-2 py-1">
                   <p className="text-sm font-medium text-white/95">{user.display_name}</p>
-                  <p className="text-xs text-white/50">{user.email}</p>
+                  <p className="text-xs text-white/50">@{user.username}</p>
                 </div>
                 <div className="mx-1 rounded-xl border border-white/10 bg-black/20 px-3 py-2">
                   <div className="flex items-center justify-between text-xs">
@@ -226,6 +226,7 @@ export function HostShell({
               Новый пароль (необязательно)
               <input
                 type="password"
+                minLength={4}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="оставьте пустым, чтобы не менять"

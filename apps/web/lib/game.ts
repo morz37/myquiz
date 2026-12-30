@@ -43,6 +43,7 @@ export type ScoreEntry = {
   nickname: string;
   score: number;
   avatar_url: string | null;
+  emoji_bg: string[];
 };
 
 export type BuzzEntry = { participant_id: string; nickname: string; reaction_ms: number };
@@ -79,6 +80,8 @@ export type GameState = {
   correct_options: number[];
   last_result: string;
   answers: Record<string, string>;
+  correct_sound_url: string | null;
+  wrong_sound_url: string | null;
   admin_correct_options: number[];
 };
 
@@ -87,8 +90,9 @@ function wsBase(): string {
   if (env) return env.replace(/^http/, "ws");
   if (typeof window !== "undefined") {
     const proto = window.location.protocol === "https:" ? "wss" : "ws";
-    // connect WS to the API on the same host the page was opened from (localhost or LAN IP)
-    return `${proto}://${window.location.hostname}:8080`;
+    // The API is served from the same origin as the page (desktop build), so
+    // reuse the page's host and port instead of guessing the API port.
+    return `${proto}://${window.location.host}`;
   }
   return "ws://localhost:8080";
 }
@@ -183,9 +187,14 @@ export function useRoomControls(code: string) {
     mutationFn: (theme: string) => post("theme", { theme }),
     onSuccess: invalidate,
   });
+  const setScore = useMutation({
+    mutationFn: (input: { participantId: string; score: number }) =>
+      post("score", { participant_id: input.participantId, score: input.score }),
+    onSuccess: invalidate,
+  });
   const end = useMutation({ mutationFn: () => post("end"), onSuccess: invalidate });
 
-  return { start, select, show, skip, reveal, correct, wrong, complete, close, stop, resume, lateAccept, lateDeny, replay, setRound, setTheme, end };
+  return { start, select, show, skip, reveal, correct, wrong, complete, close, stop, resume, lateAccept, lateDeny, replay, setRound, setTheme, setScore, end };
 }
 
 export function useCountdown(deadline?: number) {

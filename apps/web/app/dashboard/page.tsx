@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { HostShell } from "@/components/host-shell";
+import { ConnectionCard } from "@/components/connection-card";
 import { Select } from "@/components/select";
 import { useConfirm } from "@/components/confirm-dialog";
 import { useCreateRoom } from "@/lib/rooms";
@@ -37,6 +38,8 @@ export default function DashboardPage() {
     <HostShell active="quizzes">
       <section className="flex flex-col gap-4">
         <h1 className="text-2xl font-bold text-white/95">Мои квизы</h1>
+
+        <ConnectionCard />
 
         <div className="flex flex-wrap items-center gap-3">
           <input

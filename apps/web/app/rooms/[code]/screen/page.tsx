@@ -1,14 +1,24 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
-import { Fragment, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
+import { usePathSegment } from "@/lib/route";
+import { useJoinOrigin } from "@/lib/server";
+import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import QRCode from "react-qr-code";
 import { useMe } from "@/lib/auth";
 import { type GameState, formatReaction, useGameSocket } from "@/lib/game";
 import { Countdown } from "@/components/countdown";
 import { StageMedia, type StageMode } from "@/components/media-stage";
+import { EmojiBackground } from "@/components/emoji-background";
+import { mediaKindFromUrl } from "@/lib/uploads";
 
-const subscribeOrigin = () => () => {};
+/** True when the current question or answer already carries audio/video sound. */
+function questionHasSound(c: GameState["current"]): boolean {
+  if (!c) return false;
+  const kind = mediaKindFromUrl(c.question_media_url);
+  const answerKind = mediaKindFromUrl(c.answer_media_url);
+  return kind === "audio" || kind === "video" || answerKind === "audio" || answerKind === "video";
+}
 
 export default function ScreenPage() {
   return (
@@ -19,8 +29,7 @@ export default function ScreenPage() {
 }
 
 function Route() {
-  const params = useParams<{ code: string }>();
-  const code = (typeof params?.code === "string" ? params.code : "").toUpperCase();
+  const code = usePathSegment(1).toUpperCase();
   const router = useRouter();
   const { data: user, isLoading } = useMe();
   const [state, setState] = useState<GameState | null>(null);
@@ -28,20 +37,61 @@ function Route() {
   const onState = useCallback((s: GameState) => setState(s), []);
   useGameSocket(user ? `/api/v1/rooms/${code}/ws` : "", onState);
 
-  const origin = useSyncExternalStore(subscribeOrigin, () => window.location.origin, () => "");
+  const origin = useJoinOrigin();
   useEffect(() => {
     if (!isLoading && !user) router.replace("/login");
   }, [isLoading, user, router]);
 
   const prevResult = useRef("");
+  const correctAudioRef = useRef<HTMLAudioElement>(null);
+  const wrongAudioRef = useRef<HTMLAudioElement>(null);
+  const [soundBlocked, setSoundBlocked] = useState(false);
+
+  function playSound(el: HTMLAudioElement | null) {
+    if (!el) return;
+    try {
+      el.currentTime = 0;
+    } catch {
+      /* media not ready to seek yet */
+    }
+    el.play()
+      .then(() => setSoundBlocked(false))
+      .catch(() => setSoundBlocked(true));
+  }
+
+  // Some browsers block autoplay until the page sees a user gesture; a click
+  // unlocks playback for the rest of the game.
+  function unlockSounds() {
+    for (const el of [correctAudioRef.current, wrongAudioRef.current]) {
+      if (!el) continue;
+      const volume = el.volume;
+      el.volume = 0;
+      el.play()
+        .then(() => {
+          el.pause();
+          el.currentTime = 0;
+          el.volume = volume;
+        })
+        .catch(() => {
+          el.volume = volume;
+        });
+    }
+    setSoundBlocked(false);
+  }
+
   useEffect(() => {
     const lr = state?.last_result ?? "";
     if (lr === prevResult.current) return;
     prevResult.current = lr;
     if (lr === "correct" || lr === "wrong") {
       window.dispatchEvent(new CustomEvent("myquiz:effect", { detail: lr }));
+      // When the question/answer has its own media sound, do not add the
+      // "правильно"/"неправильно" sound on top of it.
+      if (!questionHasSound(state?.current ?? null)) {
+        playSound(lr === "correct" ? correctAudioRef.current : wrongAudioRef.current);
+      }
     }
-  }, [state?.last_result]);
+  }, [state]);
 
   useEffect(() => {
     const t = state?.theme;
@@ -58,6 +108,8 @@ function Route() {
   const c = state?.current ?? null;
   const buzzer = state?.buzzed[0];
   const buzzerScore = buzzer ? state?.scores.find((s) => s.participant_id === buzzer.participant_id) : undefined;
+  // The result card uses the answering player's own emoji background, if any.
+  const cardEmojis = buzzer ? buzzerScore?.emoji_bg ?? [] : [];
   const showModal =
     Boolean(c) &&
     (phase === "playing" ||
@@ -74,9 +126,26 @@ function Route() {
 
   return (
     <div className="flex min-h-dvh flex-col p-6">
+      {state?.correct_sound_url && (
+        <audio ref={correctAudioRef} src={state.correct_sound_url} preload="auto" className="hidden" />
+      )}
+      {state?.wrong_sound_url && (
+        <audio ref={wrongAudioRef} src={state.wrong_sound_url} preload="auto" className="hidden" />
+      )}
       <div className="flex items-center justify-between">
         <span className="accent-text text-xl font-semibold">{state?.quiz_title ?? "myquiz"}</span>
-        <span className="text-sm text-white/40">Комната: {code}</span>
+        <div className="flex items-center gap-3">
+          {soundBlocked && (state?.correct_sound_url || state?.wrong_sound_url) && (
+            <button
+              type="button"
+              onClick={unlockSounds}
+              className="accent-solid rounded-xl px-3 py-1.5 text-sm font-semibold text-white"
+            >
+              🔊 Включить звуки ответов
+            </button>
+          )}
+          <span className="text-sm text-white/40">Комната: {code}</span>
+        </div>
       </div>
 
       {status === "lobby" && (
@@ -180,12 +249,22 @@ function Route() {
 
       {showModal && c && (
         <div className="scrim fixed inset-0 z-40 flex items-center justify-center p-8">
-          <div className="question-modal panel flex h-[80vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/10 p-8 text-center shadow-2xl backdrop-blur-xl">
-            <p className="shrink-0 text-lg text-white/50">
+          <div className="question-modal panel relative flex h-[80vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-white/10 p-8 text-center shadow-2xl backdrop-blur-xl">
+            {cardEmojis.length > 0 && (
+              <>
+                <EmojiBackground
+                  key={`${buzzer?.participant_id ?? ""}-${cardEmojis.join("")}`}
+                  emojis={cardEmojis}
+                  seedKey={buzzer?.participant_id ?? ""}
+                />
+                <div className="emoji-veil pointer-events-none absolute inset-0" />
+              </>
+            )}
+            <p className="relative z-10 shrink-0 text-lg text-white/50">
               {c.category_title} · {c.value}
             </p>
 
-            <div className="flex flex-1 flex-col items-center justify-center gap-6 overflow-auto">
+            <div className="relative z-10 flex flex-1 flex-col items-center justify-center gap-6 overflow-auto">
               {c.revealed ? (
                 <div className="answer-reveal flex w-full max-w-3xl flex-col items-center gap-4 rounded-3xl border border-emerald-400/40 bg-emerald-500/10 px-8 py-8 text-center">
                   <p className="text-sm text-emerald-200/80">Ответ</p>

@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { usePathSegment } from "@/lib/route";
 import { Suspense, useCallback, useState } from "react";
 import { ApiRequestError } from "@/lib/api";
 import { type CurrentQuestion, type GameState, formatReaction, useGameSocket } from "@/lib/game";
 import { Countdown } from "@/components/countdown";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { useJoin, useParticipantMe, useRoomInfo, useUploadAvatar } from "@/lib/rooms";
+import { EmojiPicker } from "@/components/emoji-picker";
+import { useJoin, useParticipantMe, useRoomInfo, useUpdateEmojis, useUploadAvatar } from "@/lib/rooms";
 import { CameraCapture } from "./camera";
 
 export default function JoinPage() {
@@ -38,23 +39,26 @@ function Avatar({ url, name, size = 40 }: { url: string | null; name: string; si
 }
 
 function Route() {
-  const params = useParams<{ code: string }>();
-  const code = (typeof params?.code === "string" ? params.code : "").toUpperCase();
+  const code = usePathSegment(1).toUpperCase();
 
   const info = useRoomInfo(code);
   const me = useParticipantMe(code);
   const join = useJoin(code);
   const uploadAvatar = useUploadAvatar(code);
+  const updateEmojis = useUpdateEmojis(code);
 
   const [nickname, setNickname] = useState("");
   const [photo, setPhoto] = useState<Blob | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [draft, setDraft] = useState<string[]>([]);
 
   const [state, setState] = useState<GameState | null>(null);
   const inGame = Boolean(me.data);
   const onState = useCallback((s: GameState) => setState(s), []);
-  const { send } = useGameSocket(inGame ? `/r/${code}/ws` : "", onState);
+  const { send } = useGameSocket(inGame ? `/api/v1/r/${code}/ws` : "", onState);
 
   if (info.isLoading || me.isLoading) return <Center>Загрузка…</Center>;
 
@@ -96,11 +100,14 @@ function Route() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            join.mutate(nickname, {
-              onSuccess: () => {
-                if (photo) uploadAvatar.mutate(photo);
+            join.mutate(
+              { nickname, emojis: draft },
+              {
+                onSuccess: () => {
+                  if (photo) uploadAvatar.mutate(photo);
+                },
               },
-            });
+            );
           }}
           className="glass flex w-full max-w-md flex-col items-center p-8 text-center"
         >
@@ -126,6 +133,28 @@ function Route() {
               className="mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-center text-white outline-none focus:border-indigo-400/60"
             />
           </label>
+
+          {/* Optional: choose the emoji background for the answer card */}
+          <div className="mt-4 w-full text-left">
+            <button
+              type="button"
+              onClick={() => setShowEmoji((v) => !v)}
+              className="flex w-full items-center justify-between rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-white/80 transition hover:bg-white/5"
+            >
+              <span>
+                🎨 Фон при ответе{" "}
+                <span className="text-white/45">
+                  {draft.length > 0 ? `· ${draft.length}` : "необязательно"}
+                </span>
+              </span>
+              <span className="text-white/50">{showEmoji ? "▲" : "▼"}</span>
+            </button>
+            {showEmoji && (
+              <div className="mt-3 rounded-2xl border border-white/10 bg-black/20 p-3">
+                <EmojiPicker value={draft} onChange={setDraft} max={3} />
+              </div>
+            )}
+          </div>
 
           {joinError && <p className="mt-3 text-sm text-red-400">{joinError}</p>}
 
@@ -207,9 +236,19 @@ function Route() {
 
   return (
     <main className="flex min-h-dvh flex-col p-6">
-      {/* Theme toggle centered above the question */}
-      <div className="flex justify-center pt-1">
+      {/* Theme toggle + card background settings above the question */}
+      <div className="flex items-center justify-center gap-3 pt-1">
         <ThemeToggle />
+        <button
+          type="button"
+          onClick={() => {
+            setDraft(participant.emoji_bg ?? []);
+            setSettingsOpen(true);
+          }}
+          className="rounded-xl border border-white/15 px-3 py-1.5 text-sm text-white/85 transition hover:bg-white/5"
+        >
+          🎨 Фон{(participant.emoji_bg?.length ?? 0) > 0 ? ` · ${participant.emoji_bg.length}` : ""}
+        </button>
       </div>
       {/* Top: question */}
       <div className="pt-4 text-center">
@@ -295,6 +334,47 @@ function Route() {
           </ol>
         )}
       </div>
+
+      {settingsOpen && (
+        <div className="scrim fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="panel flex max-h-[90vh] w-full max-w-md flex-col gap-5 overflow-y-auto rounded-3xl border border-white/10 p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold text-white/95">Фон карточки результата</h2>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                aria-label="Закрыть"
+                className="rounded-lg border border-white/15 px-2 py-1 text-xs text-white/70 transition hover:bg-white/5"
+              >
+                ✕
+              </button>
+            </div>
+            <EmojiPicker value={draft} onChange={setDraft} max={3} />
+            {updateEmojis.isError && (
+              <p className="text-sm text-red-400">Не удалось сохранить. Попробуйте ещё раз.</p>
+            )}
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="flex-1 rounded-2xl border border-white/15 px-4 py-3 font-semibold text-white/85 transition hover:bg-white/5"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateEmojis.mutate(draft, { onSuccess: () => setSettingsOpen(false) })
+                }
+                disabled={updateEmojis.isPending}
+                className="accent-solid flex-1 rounded-2xl px-4 py-3 font-semibold text-white transition disabled:opacity-60"
+              >
+                {updateEmojis.isPending ? "Сохраняем…" : "Сохранить"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

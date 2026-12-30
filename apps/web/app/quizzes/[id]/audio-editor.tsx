@@ -88,6 +88,12 @@ export function AudioEditorModal(props: {
   allowAnswer: boolean;
   onApply: (target: AudioTarget, fragment: AudioFragment) => void;
   onClose: () => void;
+  /** When set, the selection is capped to this many seconds (short button sounds). */
+  maxDuration?: number;
+  /** Heading text; defaults to "Редактор музыки". */
+  title?: string;
+  /** Primary apply button label; defaults to "Сохранить в вопрос". */
+  applyLabel?: string;
 }) {
   const { file } = props;
   return <AudioEditor key={`${file.name}-${file.size}-${file.lastModified}`} {...props} />;
@@ -98,11 +104,17 @@ function AudioEditor({
   allowAnswer,
   onApply,
   onClose,
+  maxDuration,
+  title,
+  applyLabel,
 }: {
   file: File;
   allowAnswer: boolean;
   onApply: (target: AudioTarget, fragment: AudioFragment) => void;
   onClose: () => void;
+  maxDuration?: number;
+  title?: string;
+  applyLabel?: string;
 }) {
   const [buffer, setBuffer] = useState<AudioBuffer | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -127,9 +139,13 @@ function AudioEditor({
 
   const duration = buffer?.duration ?? 0;
   const minSel = Math.min(0.2, duration);
+  // When maxDuration is set (short button sounds), the selection may never be
+  // longer than that many seconds.
+  const maxSel = maxDuration && maxDuration > 0 ? Math.min(maxDuration, duration) : duration;
   const selection = Math.max(0, end - start);
   const isFullTrack = duration > 0 && start <= 0.05 && end >= duration - 0.05;
-  const directUpload = isFullTrack && file.size <= MEDIA_LIMITS.audio;
+  const withinMax = !maxDuration || duration <= maxDuration + 0.05;
+  const directUpload = isFullTrack && withinMax && file.size <= MEDIA_LIMITS.audio;
   const kbps = buffer && !directUpload ? pickBitrate(selection) : null;
   const estBytes = directUpload
     ? file.size
@@ -167,7 +183,7 @@ function AudioEditor({
         }
         setBuffer(decoded);
         setStart(0);
-        setEnd(decoded.duration);
+        setEnd(maxDuration && maxDuration > 0 ? Math.min(decoded.duration, maxDuration) : decoded.duration);
         setApplied({});
       } catch {
         if (!cancelled) setError("Не удалось прочитать аудиофайл. Попробуйте другой формат (MP3, M4A, WAV).");
@@ -176,7 +192,7 @@ function AudioEditor({
     return () => {
       cancelled = true;
     };
-  }, [file]);
+  }, [file, maxDuration]);
 
   // ---- cleanup ----
   useEffect(() => {
@@ -367,10 +383,23 @@ function AudioEditor({
     return Math.max(0.05, (8 / Math.max(1, width)) * duration);
   }
 
+  function clampStartValue(v: number): number {
+    let s = Math.max(0, Math.min(v, end - minSel));
+    if (end - s > maxSel) s = end - maxSel;
+    return s;
+  }
+
+  function clampEndValue(v: number): number {
+    let e = Math.min(duration, Math.max(v, start + minSel));
+    if (e - start > maxSel) e = start + maxSel;
+    return e;
+  }
+
   function setRange(s: number, e: number) {
     let ns = Math.max(0, Math.min(s, duration));
     let ne = Math.max(0, Math.min(e, duration));
     if (ne < ns) [ns, ne] = [ne, ns];
+    if (ne - ns > maxSel) ne = ns + maxSel;
     setStart(ns);
     setEnd(ne);
   }
@@ -398,12 +427,18 @@ function AudioEditor({
     if (!drag || !buffer) return;
     const t = timeAt(e.clientX);
     if (drag.mode === "start") {
-      setStart(Math.max(0, Math.min(t, end - minSel)));
+      setStart(clampStartValue(t));
     } else if (drag.mode === "end") {
-      setEnd(Math.min(duration, Math.max(t, start + minSel)));
+      setEnd(clampEndValue(t));
     } else {
       const a = drag.anchor;
-      setRange(Math.min(a, t), Math.max(a, t));
+      let s = Math.min(a, t);
+      let e = Math.max(a, t);
+      if (e - s > maxSel) {
+        if (t >= a) e = s + maxSel;
+        else s = e - maxSel;
+      }
+      setRange(s, e);
     }
   }
 
@@ -466,7 +501,7 @@ function AudioEditor({
       <div className="panel flex max-h-[92vh] w-full max-w-2xl flex-col overflow-auto rounded-3xl border border-white/10 p-5 shadow-2xl backdrop-blur-xl">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-white/90">Редактор музыки</h2>
+            <h2 className="text-lg font-semibold text-white/90">{title ?? "Редактор музыки"}</h2>
             <p className="mt-0.5 truncate text-xs text-white/50">
               {file.name} · {formatBytes(file.size)}
             </p>
@@ -505,6 +540,11 @@ function AudioEditor({
             <p className="mt-1 text-xs text-white/40">
               Выделите фрагмент мышью: тяните за края или нарисуйте область заново
             </p>
+            {maxDuration ? (
+              <p className="mt-1 text-xs text-white/50">
+                Звук кнопки — не длиннее {maxDuration} с; фрагмент длиннее выделить не получится.
+              </p>
+            ) : null}
 
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <label className="text-xs text-white/60">
@@ -515,7 +555,7 @@ function AudioEditor({
                   max={duration}
                   step={0.01}
                   value={start}
-                  onChange={(e) => setStart(Math.max(0, Math.min(Number(e.target.value), end - minSel)))}
+                  onChange={(e) => setStart(clampStartValue(Number(e.target.value)))}
                   className="mt-1 w-full"
                 />
               </label>
@@ -527,7 +567,7 @@ function AudioEditor({
                   max={duration}
                   step={0.01}
                   value={end}
-                  onChange={(e) => setEnd(Math.min(duration, Math.max(Number(e.target.value), start + minSel)))}
+                  onChange={(e) => setEnd(clampEndValue(Number(e.target.value)))}
                   className="mt-1 w-full"
                 />
               </label>
@@ -580,7 +620,7 @@ function AudioEditor({
                 disabled={tooBig || busy}
                 className="accent-solid rounded-xl px-4 py-2 text-sm font-semibold text-white transition disabled:opacity-50"
               >
-                {busy ? "Кодируем…" : "Сохранить в вопрос"}
+                {busy ? "Кодируем…" : (applyLabel ?? "Сохранить в вопрос")}
               </button>
               {allowAnswer && (
                 <button

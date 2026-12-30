@@ -28,12 +28,14 @@ func NewQuizHandler(svc *quizzes.Service, mediaStore *media.Store, st storage.St
 }
 
 type quizRequest struct {
-	Title             string `json:"title"`
-	Description       string `json:"description"`
-	DefaultTimeLimitS int32  `json:"default_time_limit_s"`
-	AnswerTimeLimitS  int32  `json:"answer_time_limit_s"`
-	DefaultPoints     int32  `json:"default_points"`
-	ShowScores        bool   `json:"show_scores"`
+	Title               string  `json:"title"`
+	Description         string  `json:"description"`
+	DefaultTimeLimitS   int32   `json:"default_time_limit_s"`
+	AnswerTimeLimitS    int32   `json:"answer_time_limit_s"`
+	DefaultPoints       int32   `json:"default_points"`
+	ShowScores          bool    `json:"show_scores"`
+	CorrectSoundMediaID *string `json:"correct_sound_media_id"`
+	WrongSoundMediaID   *string `json:"wrong_sound_media_id"`
 }
 
 type roundRequest struct {
@@ -75,12 +77,14 @@ type reorderRequest struct {
 
 func (q quizRequest) toInput() quizzes.QuizInput {
 	return quizzes.QuizInput{
-		Title:             q.Title,
-		Description:       q.Description,
-		DefaultTimeLimitS: q.DefaultTimeLimitS,
-		AnswerTimeLimitS:  q.AnswerTimeLimitS,
-		DefaultPoints:     q.DefaultPoints,
-		ShowScores:        q.ShowScores,
+		Title:               q.Title,
+		Description:         q.Description,
+		DefaultTimeLimitS:   q.DefaultTimeLimitS,
+		AnswerTimeLimitS:    q.AnswerTimeLimitS,
+		DefaultPoints:       q.DefaultPoints,
+		ShowScores:          q.ShowScores,
+		CorrectSoundMediaID: q.CorrectSoundMediaID,
+		WrongSoundMediaID:   q.WrongSoundMediaID,
 	}
 }
 
@@ -177,11 +181,20 @@ func (h *QuizHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
+	oldSoundIDs := h.soundMediaIDs(r.Context(), quizID)
 	quiz, err := h.svc.Update(r.Context(), owner.ID, quizID, req.toInput())
 	if err != nil {
 		writeQuizError(w, err)
 		return
 	}
+	keep := []string{}
+	if quiz.CorrectSoundMediaID != nil {
+		keep = append(keep, *quiz.CorrectSoundMediaID)
+	}
+	if quiz.WrongSoundMediaID != nil {
+		keep = append(keep, *quiz.WrongSoundMediaID)
+	}
+	h.cleanupMedia(r.Context(), oldSoundIDs, keep)
 	JSON(w, http.StatusOK, quiz)
 }
 
@@ -192,6 +205,7 @@ func (h *QuizHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ids := h.mediaIDs(r.Context(), quizzes.MediaScopeQuiz, quizID)
+	ids = append(ids, h.soundMediaIDs(r.Context(), quizID)...)
 	if err := h.svc.Delete(r.Context(), owner.ID, quizID); err != nil {
 		writeQuizError(w, err)
 		return
@@ -409,6 +423,20 @@ func (h *QuizHandler) mediaIDs(ctx context.Context, scope, id string) []string {
 	ids, err := h.svc.MediaIDs(ctx, scope, id)
 	if err != nil {
 		slog.Default().Warn("could not load media ids", "scope", scope, "id", id, "err", err)
+		return nil
+	}
+	return ids
+}
+
+// soundMediaIDs collects the quiz's correct/wrong answer sound ids; failures are
+// non-fatal and only logged.
+func (h *QuizHandler) soundMediaIDs(ctx context.Context, quizID string) []string {
+	if h.media == nil {
+		return nil
+	}
+	ids, err := h.svc.SoundMediaIDs(ctx, quizID)
+	if err != nil {
+		slog.Default().Warn("could not load quiz sound ids", "id", quizID, "err", err)
 		return nil
 	}
 	return ids

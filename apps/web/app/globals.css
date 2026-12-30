@@ -9,6 +9,8 @@
     rgba(9, 9, 14, 0.72);
   --glass-border: rgba(255, 255, 255, 0.1);
   --panel-bg: rgba(10, 10, 16, 0.95);
+  /* Scrim layered over the emoji card background for text contrast */
+  --emoji-veil: rgba(10, 10, 16, 0.66);
 }
 
 [data-theme="light"] {
@@ -20,6 +22,7 @@
   --glass-bg: rgba(255, 251, 242, 0.72);
   --glass-border: rgba(120, 90, 40, 0.16);
   --panel-bg: rgba(255, 252, 246, 0.98);
+  --emoji-veil: rgba(255, 252, 246, 0.72);
 }
 
 @theme inline {
@@ -111,6 +114,25 @@ body {
   background-color: rgba(0, 0, 0, 0.7);
 }
 
+/* Emoji card background: fades in softly, no motion after that. */
+@keyframes emoji-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.emoji-bg {
+  animation: emoji-fade 0.6s ease both;
+}
+
+/* Contrast layer drawn on top of the emoji pattern (below the card content). */
+.emoji-veil {
+  background: var(--emoji-veil);
+}
+
 .accent-solid {
   background-color: #2f6bff;
   color: #ffffff;
@@ -129,6 +151,30 @@ body {
   text-shadow:
     0 0 6px rgba(255, 196, 92, 0.35),
     0 0 18px rgba(255, 170, 60, 0.22);
+}
+
+/* Light theme: dark theme relies on translucent white text for secondary
+   copy; on a light background those become too faint, so map each opacity to a
+   darker warm gray with enough contrast. */
+[data-theme="light"] .text-white\/35,
+[data-theme="light"] .text-white\/40,
+[data-theme="light"] .text-white\/45,
+[data-theme="light"] .text-white\/50,
+[data-theme="light"] .text-white\/55 {
+  color: #6b5f48;
+}
+
+[data-theme="light"] .text-white\/60,
+[data-theme="light"] .text-white\/70,
+[data-theme="light"] .text-white\/75 {
+  color: #574c39;
+}
+
+[data-theme="light"] .text-white\/80,
+[data-theme="light"] .text-white\/85,
+[data-theme="light"] .text-white\/90,
+[data-theme="light"] .text-white\/95 {
+  color: #2b2418;
 }
 
 /* Darker semantic accents for readability on light backgrounds */
@@ -205,6 +251,15 @@ body {
 [data-theme="light"] .text-amber-200,
 [data-theme="light"] .text-amber-300 {
   color: #b45309;
+}
+
+/* Amber warning copy with an opacity modifier (e.g. "HTTPS выключен…") */
+[data-theme="light"] .text-amber-300\/80 {
+  color: #92400e;
+}
+
+[data-theme="light"] .text-emerald-400 {
+  color: #047857;
 }
 
 [data-theme="light"] .bg-amber-400\/15 {

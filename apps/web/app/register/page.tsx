@@ -7,8 +7,7 @@ import { useRegister } from "@/lib/auth";
 
 export default function RegisterPage() {
   const register = useRegister();
-  const [displayName, setDisplayName] = useState("");
-  const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
 
   const errorMessage =
@@ -23,7 +22,7 @@ export default function RegisterPage() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          register.mutate({ email, password, display_name: displayName });
+          register.mutate({ username, password, display_name: username });
         }}
         className="glass w-full max-w-md p-8"
       >
@@ -31,23 +30,13 @@ export default function RegisterPage() {
         <p className="mt-2 text-sm text-white/60">Создайте аккаунт ведущего</p>
 
         <label className="mt-6 block text-sm text-white/70">
-          Имя
+          Ник
           <input
             type="text"
             required
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            className="mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none focus:border-indigo-400/60"
-          />
-        </label>
-
-        <label className="mt-4 block text-sm text-white/70">
-          Email
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
             className="mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none focus:border-indigo-400/60"
           />
         </label>
@@ -57,7 +46,8 @@ export default function RegisterPage() {
           <input
             type="password"
             required
-            minLength={8}
+            minLength={4}
+            autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none focus:border-indigo-400/60"

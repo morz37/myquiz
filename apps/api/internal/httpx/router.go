@@ -8,20 +8,21 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"myquiz/internal/auth"
 	"myquiz/internal/config"
+	"myquiz/internal/db"
 	"myquiz/internal/game"
 	"myquiz/internal/media"
 	"myquiz/internal/quizzes"
 	"myquiz/internal/rooms"
 	"myquiz/internal/storage"
 	"myquiz/internal/users"
+	"myquiz/internal/web"
 )
 
 // NewRouter builds the HTTP router with base middleware, health check and API routes.
-func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Handler {
+func NewRouter(cfg config.Config, log *slog.Logger, pool *db.DB) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -53,25 +54,13 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 	mediaStore := media.NewStore(pool, cfg.MediaPublicURL)
 	hub := game.NewHub(roomsStore, quizStore, log, cfg.AppEnv != "production")
 
+	// Media is stored on the local disk; no external object storage is used.
 	var mediaStorage storage.Storage
-	switch cfg.StorageDriver {
-	case "fs":
-		st, err := storage.NewFS(cfg.MediaDir)
-		if err != nil {
-			log.Warn("fs media storage init failed", "err", err)
-		} else {
-			mediaStorage = st
-			log.Info("media storage: filesystem", "dir", st.Dir())
-		}
-	default:
-		st, err := storage.NewMinio(cfg.MinioEndpoint, cfg.MinioAccessKey, cfg.MinioSecretKey, cfg.MinioBucket, cfg.MinioUseSSL)
-		if err != nil {
-			log.Warn("minio storage init failed", "err", err)
-		} else {
-			mediaStorage = st
-			go st.EnsureBucketWithRetry(context.Background(), log, 15)
-			log.Info("media storage: minio", "endpoint", cfg.MinioEndpoint, "bucket", cfg.MinioBucket)
-		}
+	if st, err := storage.NewFS(cfg.MediaDir); err != nil {
+		log.Warn("fs media storage init failed", "err", err)
+	} else {
+		mediaStorage = st
+		log.Info("media storage: filesystem", "dir", st.Dir())
 	}
 	uploadHandler := NewUploadHandler(mediaStorage, mediaStore)
 	mediaHandler := NewMediaHandler(mediaStorage, mediaStore)
@@ -80,20 +69,26 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 	}
 
 	usersSvc := users.NewService(usersStore, []byte(cfg.HostJWTSecret), auth.HostTokenTTL)
-	authHandler := NewAuthHandler(usersSvc, cfg.AppEnv == "production")
+	authHandler := NewAuthHandler(usersSvc, cfg.SecureCookies)
 	quizHandler := NewQuizHandler(quizzes.NewService(quizStore), mediaStore, mediaStorage)
 	roomsSvc := rooms.NewService(roomsStore, []byte(cfg.ParticipantJWTSecret), auth.ParticipantTokenTTL)
-	roomHandler := NewRoomHandler(roomsSvc, hub, mediaStorage, mediaStore, cfg.AppEnv == "production")
+	roomHandler := NewRoomHandler(roomsSvc, hub, mediaStorage, mediaStore, cfg.SecureCookies)
 	wsHandler := NewWSHandler(hub, roomsSvc)
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Post("/auth/register", authHandler.Register)
 		r.Post("/auth/login", authHandler.Login)
+		r.Post("/auth/reset-password", authHandler.ResetPassword)
 		r.Post("/auth/logout", authHandler.Logout)
 
 		// Media is served publicly under unguessable keys, so it works for
 		// participants, screens and hosts alike without exposing the bucket.
 		r.Get("/media/*", mediaHandler.Serve)
+
+		// Local server reachability info for the connection screen / QR codes.
+		serverHandler := NewServerHandler(cfg)
+		r.Get("/server/connection", serverHandler.Connection)
+		r.Get("/server/network", serverHandler.Network)
 
 		r.Group(func(r chi.Router) {
 			r.Use(RequireHost(usersSvc, []byte(cfg.HostJWTSecret)))
@@ -149,6 +144,7 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 			r.Post("/rooms/{code}/replay", roomHandler.Replay)
 			r.Post("/rooms/{code}/round", roomHandler.SetRound)
 			r.Post("/rooms/{code}/theme", roomHandler.SetTheme)
+			r.Post("/rooms/{code}/score", roomHandler.SetScore)
 			r.Post("/rooms/{code}/end", roomHandler.End)
 
 			r.Post("/uploads", uploadHandler.Media)
@@ -156,7 +152,9 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 		})
 	})
 
-	r.Route("/r/{code}", func(r chi.Router) {
+	// Participant endpoints live under /api/v1 so they never collide with the
+	// page routes (/r/<code>) served by the static frontend.
+	r.Route("/api/v1/r/{code}", func(r chi.Router) {
 		r.Get("/info", roomHandler.Info)
 		r.Post("/join", roomHandler.Join)
 
@@ -164,9 +162,19 @@ func NewRouter(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool) http.Han
 			r.Use(RequireParticipant(roomsSvc, []byte(cfg.ParticipantJWTSecret)))
 			r.Get("/me", roomHandler.Me)
 			r.Post("/avatar", roomHandler.Avatar)
+			r.Put("/emoji", roomHandler.UpdateEmojis)
 			r.Get("/ws", wsHandler.Participant)
 		})
 	})
+
+	// The local CA certificate, so players can trust it before using HTTPS.
+	r.Get("/ca.crt", NewServerHandler(cfg).CA)
+
+	// Everything else is the exported frontend (static assets + SPA pages).
+	assets := web.Assets(cfg.WebDir)
+	static := web.Handler(assets)
+	r.Handle("/*", static)
+	r.Handle("/", static)
 
 	return r
 }

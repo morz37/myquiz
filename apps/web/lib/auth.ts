@@ -6,7 +6,7 @@ import { ApiRequestError, api } from "./api";
 
 export type HostUser = {
   id: string;
-  email: string;
+  username: string;
   display_name: string;
   created_at: string;
 };
@@ -35,7 +35,7 @@ export function useLogin() {
   const router = useRouter();
 
   return useMutation({
-    mutationFn: (input: { email: string; password: string }) =>
+    mutationFn: (input: { username: string; password: string }) =>
       api.post<HostUser>("/api/v1/auth/login", input),
     onSuccess: (user) => {
       queryClient.setQueryData(meQueryKey, user);
@@ -49,15 +49,19 @@ export function useRegister() {
   const router = useRouter();
 
   return useMutation({
-    mutationFn: (input: {
-      email: string;
-      password: string;
-      display_name: string;
-    }) => api.post<HostUser>("/api/v1/auth/register", input),
+    mutationFn: (input: { username: string; password: string; display_name?: string }) =>
+      api.post<HostUser>("/api/v1/auth/register", input),
     onSuccess: (user) => {
       queryClient.setQueryData(meQueryKey, user);
       router.push("/dashboard");
     },
+  });
+}
+
+export function useResetPassword() {
+  return useMutation({
+    mutationFn: (input: { username: string; password: string }) =>
+      api.post<void>("/api/v1/auth/reset-password", input),
   });
 }
 

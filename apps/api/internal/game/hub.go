@@ -220,6 +220,22 @@ func (h *Hub) SetTheme(ctx context.Context, room rooms.Room, theme string) error
 	return nil
 }
 
+// SetScore sets a participant's score to an absolute value and broadcasts the
+// updated scores (host correction during a game).
+func (h *Hub) SetScore(ctx context.Context, room rooms.Room, participantID string, score int32) error {
+	r, err := h.getOrCreate(ctx, room)
+	if err != nil {
+		return err
+	}
+	dbctx, cancel := h.dbCtx()
+	defer cancel()
+	if err := h.roomsStore.SetScore(dbctx, participantID, r.id, score); err != nil {
+		return err
+	}
+	r.broadcast(context.Background())
+	return nil
+}
+
 // End finishes the room.
 func (h *Hub) End(ctx context.Context, room rooms.Room) error {
 	r, err := h.getOrCreate(ctx, room)
@@ -313,11 +329,15 @@ type Room struct {
 	answerTime  int32
 	showScores  bool
 	theme       string
-	rounds      []quizzes.Round
-	loaded      bool
-	roundIndex  int
-	answered    map[string]bool
-	current     *current
+	// correctSoundURL/wrongSoundURL are the quiz's answer buttons sounds, played
+	// on the shared screen when the host marks an answer correct or wrong.
+	correctSoundURL *string
+	wrongSoundURL   *string
+	rounds          []quizzes.Round
+	loaded          bool
+	roundIndex      int
+	answered        map[string]bool
+	current         *current
 
 	phase        string
 	paused       bool
@@ -364,7 +384,7 @@ func (r *Room) ensureLoaded(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	title, defaultTime, answerTime, showScores, err := r.hub.quizzesStore.QuizMeta(ctx, r.quizID)
+	title, defaultTime, answerTime, showScores, correctSound, wrongSound, err := r.hub.quizzesStore.QuizMeta(ctx, r.quizID)
 	if err != nil {
 		return err
 	}
@@ -375,6 +395,8 @@ func (r *Room) ensureLoaded(ctx context.Context) error {
 	r.defaultTime = defaultTime
 	r.answerTime = answerTime
 	r.showScores = showScores
+	r.correctSoundURL = correctSound
+	r.wrongSoundURL = wrongSound
 	r.loaded = true
 	r.mu.Unlock()
 	return nil
@@ -537,6 +559,9 @@ func (r *Room) state(ctx context.Context, host bool) State {
 		LastResult:     r.lastResult,
 		Answers:        copyAnswers(r.answers),
 
+		CorrectSoundURL: r.correctSoundURL,
+		WrongSoundURL:   r.wrongSoundURL,
+
 		AdminCorrectOptions: adminCorrect,
 	}
 	r.mu.Unlock()
@@ -545,7 +570,11 @@ func (r *Room) state(ctx context.Context, host bool) State {
 	if participants, err := r.hub.roomsStore.ListParticipants(dbctx, r.id); err == nil {
 		scores := make([]ScoreEntry, 0, len(participants))
 		for _, p := range participants {
-			scores = append(scores, ScoreEntry{ParticipantID: p.ID, Nickname: p.Nickname, Score: p.Score, AvatarURL: p.AvatarURL})
+			emojis := p.Emojis
+			if emojis == nil {
+				emojis = []string{}
+			}
+			scores = append(scores, ScoreEntry{ParticipantID: p.ID, Nickname: p.Nickname, Score: p.Score, AvatarURL: p.AvatarURL, Emojis: emojis})
 		}
 		st.Scores = scores
 	}

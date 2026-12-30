@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/mail"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"myquiz/internal/auth"
 	"myquiz/internal/users"
 )
+
+// minPasswordLen is the shortest accepted host password.
+const minPasswordLen = 4
 
 // AuthHandler exposes host authentication endpoints.
 type AuthHandler struct {
@@ -24,19 +27,23 @@ func NewAuthHandler(svc *users.Service, secure bool) *AuthHandler {
 }
 
 type registerRequest struct {
-	Email       string `json:"email"`
-	Password    string `json:"password"`
-	DisplayName string `json:"display_name"`
+	Username string `json:"username"`
+	Password string `json:"password"`
 }
 
 type loginRequest struct {
-	Email    string `json:"email"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+type resetPasswordRequest struct {
+	Username string `json:"username"`
 	Password string `json:"password"`
 }
 
 type userResponse struct {
 	ID          string    `json:"id"`
-	Email       string    `json:"email"`
+	Username    string    `json:"username"`
 	DisplayName string    `json:"display_name"`
 	CreatedAt   time.Time `json:"created_at"`
 }
@@ -44,7 +51,7 @@ type userResponse struct {
 func newUserResponse(u users.User) userResponse {
 	return userResponse{
 		ID:          u.ID,
-		Email:       u.Email,
+		Username:    u.Username,
 		DisplayName: u.DisplayName,
 		CreatedAt:   u.CreatedAt,
 	}
@@ -58,26 +65,24 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	email := users.NormalizeEmail(req.Email)
-	displayName := strings.TrimSpace(req.DisplayName)
-
-	if !validEmail(email) {
-		Error(w, http.StatusUnprocessableEntity, "invalid_email", "a valid email is required")
+	username := users.NormalizeUsername(req.Username)
+	if username == "" {
+		Error(w, http.StatusUnprocessableEntity, "invalid_username", "укажите ник")
 		return
 	}
-	if len(req.Password) < 8 {
-		Error(w, http.StatusUnprocessableEntity, "weak_password", "password must be at least 8 characters")
+	if utf8.RuneCountInString(username) > 50 {
+		Error(w, http.StatusUnprocessableEntity, "invalid_username", "ник не длиннее 50 символов")
 		return
 	}
-	if displayName == "" {
-		Error(w, http.StatusUnprocessableEntity, "invalid_display_name", "display name is required")
+	if len(req.Password) < minPasswordLen {
+		Error(w, http.StatusUnprocessableEntity, "weak_password", "пароль не короче 4 символов")
 		return
 	}
 
-	user, token, err := h.svc.Register(r.Context(), email, req.Password, displayName)
+	user, token, err := h.svc.Register(r.Context(), username, req.Password, username)
 	if err != nil {
-		if errors.Is(err, users.ErrEmailTaken) {
-			Error(w, http.StatusConflict, "email_taken", "this email is already registered")
+		if errors.Is(err, users.ErrUsernameTaken) {
+			Error(w, http.StatusConflict, "username_taken", "такой ник уже занят")
 			return
 		}
 		Error(w, http.StatusInternalServerError, "internal_error", "could not create account")
@@ -96,10 +101,10 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, token, err := h.svc.Login(r.Context(), req.Email, req.Password)
+	user, token, err := h.svc.Login(r.Context(), req.Username, req.Password)
 	if err != nil {
 		if errors.Is(err, users.ErrInvalidCredentials) {
-			Error(w, http.StatusUnauthorized, "invalid_credentials", "email or password is incorrect")
+			Error(w, http.StatusUnauthorized, "invalid_credentials", "ник или пароль неверны")
 			return
 		}
 		Error(w, http.StatusInternalServerError, "internal_error", "could not log in")
@@ -108,6 +113,36 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	auth.SetHostCookie(w, token, auth.HostTokenTTL, h.secure)
 	JSON(w, http.StatusOK, newUserResponse(user))
+}
+
+// ResetPassword handles POST /api/v1/auth/reset-password — set a new password
+// for the account with the given nickname (no email step).
+func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
+	var req resetPasswordRequest
+	if err := decodeJSON(r, &req); err != nil {
+		Error(w, http.StatusBadRequest, "invalid_json", "request body is not valid JSON")
+		return
+	}
+
+	username := users.NormalizeUsername(req.Username)
+	if username == "" {
+		Error(w, http.StatusUnprocessableEntity, "invalid_username", "укажите ник")
+		return
+	}
+	if len(req.Password) < minPasswordLen {
+		Error(w, http.StatusUnprocessableEntity, "weak_password", "пароль не короче 4 символов")
+		return
+	}
+
+	if err := h.svc.ResetPassword(r.Context(), username, req.Password); err != nil {
+		if errors.Is(err, users.ErrUserNotFound) {
+			Error(w, http.StatusNotFound, "user_not_found", "ник не найден")
+			return
+		}
+		Error(w, http.StatusInternalServerError, "internal_error", "could not reset password")
+		return
+	}
+	JSON(w, http.StatusNoContent, nil)
 }
 
 // Logout handles POST /api/v1/auth/logout.
@@ -150,8 +185,8 @@ func (h *AuthHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		Error(w, http.StatusUnprocessableEntity, "invalid_display_name", "display name is required")
 		return
 	}
-	if req.Password != "" && len(req.Password) < 8 {
-		Error(w, http.StatusUnprocessableEntity, "weak_password", "password must be at least 8 characters")
+	if req.Password != "" && len(req.Password) < minPasswordLen {
+		Error(w, http.StatusUnprocessableEntity, "weak_password", "пароль не короче 4 символов")
 		return
 	}
 
@@ -199,9 +234,4 @@ const userCtxKey ctxKey = "httpx.user"
 func UserFromContext(ctx context.Context) (users.User, bool) {
 	u, ok := ctx.Value(userCtxKey).(users.User)
 	return u, ok
-}
-
-func validEmail(email string) bool {
-	addr, err := mail.ParseAddress(email)
-	return err == nil && addr.Address == email
 }

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	seedEmail       = "test@local"
+	seedUsername    = "test"
 	seedPassword    = "test1234"
 	seedDisplayName = "Test Host"
 )
@@ -33,18 +33,18 @@ func main() {
 	log := logger.New(cfg.AppEnv)
 
 	ctx := context.Background()
-	pool, err := db.NewPool(ctx, cfg.DatabaseURL)
+	pool, err := db.Open(cfg.DBPath)
 	if err != nil {
-		log.Error("failed to connect to database", "err", err)
+		log.Error("failed to open database", "err", err, "path", cfg.DBPath)
 		os.Exit(1)
 	}
 	defer pool.Close()
 
 	svc := users.NewService(users.NewStore(pool), []byte(cfg.HostJWTSecret), auth.HostTokenTTL)
 
-	_, _, err = svc.Register(ctx, seedEmail, seedPassword, seedDisplayName)
-	if errors.Is(err, users.ErrEmailTaken) {
-		log.Info("seed host already exists", "email", seedEmail)
+	_, _, err = svc.Register(ctx, seedUsername, seedPassword, seedDisplayName)
+	if errors.Is(err, users.ErrUsernameTaken) {
+		log.Info("seed host already exists", "username", seedUsername)
 		return
 	}
 	if err != nil {
@@ -52,5 +52,5 @@ func main() {
 		os.Exit(1)
 	}
 
-	log.Info("seeded test host", "email", seedEmail, "password", seedPassword)
+	log.Info("seeded test host", "username", seedUsername, "password", seedPassword)
 }

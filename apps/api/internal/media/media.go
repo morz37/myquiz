@@ -2,14 +2,16 @@ package media
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"myquiz/internal/db"
 )
 
-var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
+var psql = sq.StatementBuilder.PlaceholderFormat(sq.Question)
 
 // Media kinds.
 const (
@@ -51,13 +53,13 @@ type Object struct {
 
 // Store tracks uploaded media objects for quota accounting, serving and cleanup.
 type Store struct {
-	pool    *pgxpool.Pool
+	pool    *db.DB
 	baseURL string
 }
 
 // NewStore builds a media store. baseURL is the prefix media URLs are served
-// from (e.g. http://host/api/v1/media).
-func NewStore(pool *pgxpool.Pool, baseURL string) *Store {
+// from (e.g. /api/v1/media).
+func NewStore(pool *db.DB, baseURL string) *Store {
 	return &Store{pool: pool, baseURL: baseURL}
 }
 
@@ -120,9 +122,10 @@ func (s *Store) ListOrphans(ctx context.Context, grace time.Duration) ([]Object,
 	sel := psql.
 		Select("m.id", "m.owner_id", "m.room_id", "m.purpose", "m.key", "m.kind", "m.content_type", "m.size_bytes", "m.created_at").
 		From("media_objects AS m").
-		Where("m.created_at < ?", sq.Expr("now() - make_interval(secs => ?)", grace.Seconds())).
+		Where("m.created_at < datetime('now', ?)", fmt.Sprintf("-%d seconds", int64(grace.Seconds()))).
 		Where("NOT EXISTS (SELECT 1 FROM questions q WHERE q.question_media_id = m.id OR q.answer_media_id = m.id)").
-		Where("NOT EXISTS (SELECT 1 FROM participants p WHERE p.avatar_media_id = m.id)")
+		Where("NOT EXISTS (SELECT 1 FROM participants p WHERE p.avatar_media_id = m.id)").
+		Where("NOT EXISTS (SELECT 1 FROM quizzes z WHERE z.correct_sound_media_id = m.id OR z.wrong_sound_media_id = m.id)")
 	return s.scanMany(ctx, sel)
 }
 

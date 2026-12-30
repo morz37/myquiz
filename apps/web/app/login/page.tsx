@@ -7,7 +7,7 @@ import { useLogin } from "@/lib/auth";
 
 export default function LoginPage() {
   const login = useLogin();
-  const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
 
   const errorMessage =
@@ -22,7 +22,7 @@ export default function LoginPage() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          login.mutate({ email, password });
+          login.mutate({ username, password });
         }}
         className="glass w-full max-w-md p-8"
       >
@@ -30,12 +30,13 @@ export default function LoginPage() {
         <p className="mt-2 text-sm text-white/60">Кабинет ведущего</p>
 
         <label className="mt-6 block text-sm text-white/70">
-          Email
+          Ник
           <input
-            type="email"
+            type="text"
             required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
             className="mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none focus:border-indigo-400/60"
           />
         </label>
@@ -45,6 +46,8 @@ export default function LoginPage() {
           <input
             type="password"
             required
+            minLength={4}
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="mt-1 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-white outline-none focus:border-indigo-400/60"
@@ -64,6 +67,11 @@ export default function LoginPage() {
         </button>
 
         <p className="mt-4 text-center text-sm text-white/60">
+          <Link href="/reset" className="text-indigo-300 hover:underline">
+            Забыли пароль?
+          </Link>
+        </p>
+        <p className="mt-2 text-center text-sm text-white/60">
           Нет аккаунта?{" "}
           <Link href="/register" className="text-indigo-300 hover:underline">
             Зарегистрироваться

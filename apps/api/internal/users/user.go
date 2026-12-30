@@ -5,7 +5,7 @@ import "time"
 // User is a host account.
 type User struct {
 	ID           string    `json:"id"`
-	Email        string    `json:"email"`
+	Username     string    `json:"username"`
 	PasswordHash string    `json:"password_hash"`
 	DisplayName  string    `json:"display_name"`
 	CreatedAt    time.Time `json:"created_at"`

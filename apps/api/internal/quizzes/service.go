@@ -153,6 +153,11 @@ func (s *Service) MediaIDs(ctx context.Context, scope, id string) ([]string, err
 	return s.store.MediaIDs(ctx, scope, id)
 }
 
+// SoundMediaIDs returns the quiz's correct/wrong answer sound media ids.
+func (s *Service) SoundMediaIDs(ctx context.Context, quizID string) ([]string, error) {
+	return s.store.SoundMediaIDs(ctx, quizID)
+}
+
 // ValidateQuizInput checks quiz metadata fields.
 func ValidateQuizInput(in QuizInput) error {
 	title := strings.TrimSpace(in.Title)
@@ -249,6 +254,8 @@ func ValidateQuestionInput(in QuestionInput) error {
 func normalizeQuizInput(in QuizInput) QuizInput {
 	in.Title = strings.TrimSpace(in.Title)
 	in.Description = strings.TrimSpace(in.Description)
+	in.CorrectSoundMediaID = trimPtr(in.CorrectSoundMediaID)
+	in.WrongSoundMediaID = trimPtr(in.WrongSoundMediaID)
 	return in
 }
 

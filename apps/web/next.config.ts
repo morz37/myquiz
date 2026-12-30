@@ -8,9 +8,12 @@ const repoRoot = path.resolve(
   "..",
 );
 
+// The desktop build ships the frontend as a static export that the Go API
+// serves from the same origin, so there is no Next.js server at runtime and no
+// rewrites/proxy. `next dev` still talks to the API through NEXT_PUBLIC_API_ORIGIN.
 const nextConfig: NextConfig = {
-  cacheComponents: true,
-  partialPrefetching: true,
+  output: "export",
+  images: { unoptimized: true },
   turbopack: {
     root: repoRoot,
     rules: {
@@ -19,16 +22,6 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
-  },
-  async rewrites() {
-    return [
-      { source: "/api/:path*", destination: "http://localhost:8080/api/:path*" },
-      { source: "/r/:code/info", destination: "http://localhost:8080/r/:code/info" },
-      { source: "/r/:code/join", destination: "http://localhost:8080/r/:code/join" },
-      { source: "/r/:code/me", destination: "http://localhost:8080/r/:code/me" },
-      { source: "/r/:code/avatar", destination: "http://localhost:8080/r/:code/avatar" },
-      { source: "/r/:code/ws", destination: "http://localhost:8080/r/:code/ws" },
-    ];
   },
 };
 

@@ -73,6 +73,9 @@ type ScoreEntry struct {
 	Nickname      string  `json:"nickname"`
 	Score         int32   `json:"score"`
 	AvatarURL     *string `json:"avatar_url"`
+	// Emojis is the player's card background (0..3 Unicode emojis); an empty
+	// slice means the default card.
+	Emojis []string `json:"emoji_bg"`
 }
 
 // BuzzEntry is a participant who pressed the answer button this attempt.
@@ -119,6 +122,10 @@ type State struct {
 	CorrectOptions []int             `json:"correct_options"`
 	LastResult     string            `json:"last_result"`
 	Answers        map[string]string `json:"answers"`
+	// CorrectSoundURL/WrongSoundURL are the quiz's answer sounds, played on the
+	// shared screen when the host marks an answer correct or wrong.
+	CorrectSoundURL *string `json:"correct_sound_url"`
+	WrongSoundURL   *string `json:"wrong_sound_url"`
 	// AdminCorrectOptions is sent only to host clients (correct choice indices).
 	AdminCorrectOptions []int `json:"admin_correct_options"`
 }

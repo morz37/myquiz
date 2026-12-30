@@ -4,31 +4,31 @@ import (
 	"context"
 
 	sq "github.com/Masterminds/squirrel"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"myquiz/internal/db"
 )
 
-// psql builds dollar-placeholder statements for PostgreSQL.
-var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
+// psql builds question-mark placeholder statements for SQLite.
+var psql = sq.StatementBuilder.PlaceholderFormat(sq.Question)
 
-const userColumns = "id, email, password_hash, display_name, created_at, updated_at"
+const userColumns = "id, username, password_hash, display_name, created_at, updated_at"
 
 // Store provides user persistence using squirrel-generated SQL.
 type Store struct {
-	pool *pgxpool.Pool
+	pool *db.DB
 }
 
 // NewStore builds a user store.
-func NewStore(pool *pgxpool.Pool) *Store {
+func NewStore(pool *db.DB) *Store {
 	return &Store{pool: pool}
 }
 
 // CreateUser inserts a host account and returns the stored row.
-func (s *Store) CreateUser(ctx context.Context, id, email, passwordHash, displayName string) (User, error) {
+func (s *Store) CreateUser(ctx context.Context, id, username, passwordHash, displayName string) (User, error) {
 	query, args, err := psql.
 		Insert("users").
-		Columns("id", "email", "password_hash", "display_name").
-		Values(id, email, passwordHash, displayName).
+		Columns("id", "username", "password_hash", "display_name", "email").
+		Values(id, username, passwordHash, displayName, "").
 		Suffix("RETURNING " + userColumns).
 		ToSql()
 	if err != nil {
@@ -38,12 +38,12 @@ func (s *Store) CreateUser(ctx context.Context, id, email, passwordHash, display
 	return scanUser(s.pool.QueryRow(ctx, query, args...))
 }
 
-// GetUserByEmail loads a host account by case-insensitive email.
-func (s *Store) GetUserByEmail(ctx context.Context, email string) (User, error) {
+// GetUserByUsername loads a host account by case-insensitive username.
+func (s *Store) GetUserByUsername(ctx context.Context, username string) (User, error) {
 	query, args, err := psql.
 		Select(userColumns).
 		From("users").
-		Where("lower(email) = lower(?)", email).
+		Where("lower(username) = lower(?)", username).
 		ToSql()
 	if err != nil {
 		return User{}, err
@@ -71,7 +71,7 @@ func (s *Store) UpdateProfile(ctx context.Context, id, displayName string, passw
 	b := psql.
 		Update("users").
 		Set("display_name", displayName).
-		Set("updated_at", sq.Expr("now()")).
+		Set("updated_at", sq.Expr("CURRENT_TIMESTAMP")).
 		Where("id = ?", id)
 	if passwordHash != nil {
 		b = b.Set("password_hash", *passwordHash)
@@ -83,8 +83,8 @@ func (s *Store) UpdateProfile(ctx context.Context, id, displayName string, passw
 	return scanUser(s.pool.QueryRow(ctx, query, args...))
 }
 
-func scanUser(row pgx.Row) (User, error) {
+func scanUser(row db.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.DisplayName, &u.CreatedAt, &u.UpdatedAt)
+	err := row.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.DisplayName, &u.CreatedAt, &u.UpdatedAt)
 	return u, err
 }
