@@ -1,13 +1,14 @@
 # myquiz
 
-[![Release](https://img.shields.io/github/v/release/morz37/myquiz?sort=semver&label=release)](https://github.com/morz37/myquiz/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-macOS-black)](#-скачать)
+[![Release](https://github.com/morz37/myquiz/actions/workflows/release.yml/badge.svg)](https://github.com/morz37/myquiz/actions/workflows/release.yml)
+[![Releases](https://img.shields.io/badge/releases-list-blue)](https://github.com/morz37/myquiz/releases)
+[![Platform](https://img.shields.io/badge/platform-macOS-black)](#скачать)
 [![Go](https://img.shields.io/badge/Go-1.27-00ADD8)](https://go.dev)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black)](https://nextjs.org)
 
 Self-hosted онлайн-квиз в реальном времени, в стиле Kahoot/Quizizz и «Своей игры», с дизайном, вдохновлённым PS5.
 
-Ведущий создаёт квиз, запускает комнату и получает ссылку + QR-код. Игроки подключаются со телефонов: вводят ник, делают селфи-аватар и играют в реальном времени. Ведущий управляет игрой со своего «пульта», а на большом экране показывается общая доска и вопрос.
+Ведущий создаёт квиз, запускает комнату и получает ссылку + QR-код. Игроки подключаются с телефонов: вводят ник, делают селфи-аватар и играют в реальном времени. Ведущий управляет игрой со своего «пульта», а на большом экране показывается общая доска и вопрос.
 
 Проект полностью локальный: одно macOS-приложение (Electron) со встроенным Go API, SQLite-базой и медиа на диске. Никаких внешних сервисов — фронтенд собирается в статический экспорт и отдаётся тем же Go-сервером с одного origin.
 
